@@ -1,0 +1,262 @@
+import SwiftUI
+import Network
+
+enum AssistantState: String, CaseIterable {
+    case idle = "Ready", listening = "Listening", thinking = "Thinking", executing = "Executing", speaking = "Speaking", success = "Complete", cancelled = "Cancelled", error = "Needs attention", offline = "Offline"
+}
+@MainActor final class AssistantModel: ObservableObject {
+    let meter = Meter()
+    private let preview:Bool
+    @Published var orbVisible = false
+    @Published var session = false
+    @Published var connection = "Not tested"
+    @Published var preparing = false
+    var presentChat: (() -> Void)?
+    var ambient: (() -> Void)?
+    private var quiet:Task<Void,Never>?
+    private var resume:Task<Void,Never>?
+    private var spoken = ""
+    private var turnStart = Date()
+    private var transcript = ""
+    private var duration:Int { max(10,UserDefaults.standard.integer(forKey:"sessionSeconds")) }
+    var profile:Personality { Personality() }
+    var recent:[String] { messages.suffix(22).filter{$0.role == "assistant"}.map(\.content) }
+    private var localEndpoint:Bool { UserDefaults.standard.string(forKey:"provider") == ProviderKind.ollama.rawValue }
+    var working:Bool { busy || voice.playing || preparing || session && state != .listening }
+    func beginSession() { guard pending == nil, input.nonempty == nil else { notice = "Finish the current message first."; presentChat?(); return }; interrupt(); session = true; listen() }
+    func listen() {
+        guard !Task.isCancelled else { return }
+        guard !busy, !voice.playing, !preparing, pending == nil else { return }
+        if input.nonempty != nil { session = false; presentChat?(); return }
+        transcript = ""; notice = ""; preparing = true
+        guard !UserDefaults.standard.bool(forKey:"disableMic") else { preparing = false; session = false; notice = "Microphone disabled in Privacy."; presentChat?(); return }
+        voice.allowRemote = UserDefaults.standard.bool(forKey:"remoteSpeech")
+        voice.captureLimit = session ? duration : 30
+        voiceStart = Task {
+            await voice.start()
+            if !Task.isCancelled { preparing = false }
+        }
+    }
+    private func heard(_ text:String) {
+        guard state == .listening, !voice.playing else { return }
+        guard text != transcript else { return }
+        transcript = text; input = text
+        quiet?.cancel()
+        if session && text.nonempty != nil {
+            quiet = Task {
+                let delay = UserDefaults.standard.object(forKey:"speechPause") as? Double ?? 1.35
+                try? await Task.sleep(for:.seconds(max(0.8,min(3,delay))))
+                if !Task.isCancelled && state == .listening { finishCapture() }
+            }
+        }
+    }
+    private func finishCapture() {
+        quiet?.cancel(); voice.stopListening(); state = .idle
+        if transcript.nonempty == nil { session = false; ambient?(); return }
+        if session && UserDefaults.standard.bool(forKey:"autoSubmit") && input == transcript { submit() }
+        else { session = false; presentChat?() }
+    }
+    private func followUp() {
+        guard session else { return }
+        resume?.cancel()
+        let ended = Date()
+        resume = Task {
+            try? await Task.sleep(for:.milliseconds(550))
+            if InteractionPolicy.resume(session:session,speaking:voice.playing,busy:busy,interrupted:Task.isCancelled,elapsed:Date().timeIntervalSince(ended),timeout:Double(duration)) { listen() }
+        }
+    }
+    private func speakProgress(_ text:String, final:Bool = false) {
+        guard !muted,text.hasPrefix(spoken) else { return }
+        var tail = String(text.dropFirst(spoken.count))
+        if !final {
+            guard let end = tail.range(of:#"[.!?]\s"#,options:.regularExpression) else { return }
+            tail = String(tail[..<end.upperBound])
+        }
+        spoken += tail
+        if let phrase = tail.nonempty { voice.speak(phrase) }
+    }
+    func localReply(_ text:String) -> String? {
+        let t = profile.localInput(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:"!?. "))
+        if ["hi","hello","hey","hey friday","hello "+profile.assistant.lowercased(),"hi "+profile.assistant.lowercased(),"good morning","good evening","good afternoon"].contains(t) {
+            return messages.isEmpty || recent.last == greeting ? "What’s on your mind?" : greeting
+        }
+        if ["how are you","are you there","status","are you online","who are you"].contains(t) {
+            return "I’m here. Local commands are ready. " + (online ? (connection == "Not tested" ? "Cloud access hasn’t been tested." : connection) : "You’re offline.")
+        }
+        return nil
+    }
+    private var reset: Task<Void,Never>?
+    @Published var state: AssistantState = .idle {
+        didSet {
+            reset?.cancel()
+            if state == .success || state == .cancelled || state == .error {
+                reset = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1.7))
+                    guard !Task.isCancelled, let self else { return }
+                    self.state = online ? .idle : .offline
+                }
+            }
+        }
+    }
+    @Published var messages: [ChatMessage] = []
+    @Published var partial = ""
+    @Published var input = ""
+    @Published var notice = ""
+    @Published var pending: LocalCommand?
+    @Published var busy = false
+    @Published var online = true
+    @Published var visible = true
+    static func height(_ count:Int) -> CGFloat { count == 0 ? 430 : CGFloat(340+min(4,count)*65) }
+    var panelHeight:CGFloat { Self.height(messages.count) }
+    @Published var muted = UserDefaults.standard.bool(forKey: "muted") { didSet { UserDefaults.standard.set(muted, forKey: "muted"); if muted { interrupt() } } }
+    let voice:VoiceController
+    private var history: HistoryStore?
+    private var writes:Task<Void,Never>?
+    private func persist(_ message:ChatMessage?) {
+        guard !preview, message == nil || !UserDefaults.standard.bool(forKey:"noHistory") else { return }
+        let previous = writes
+        writes = Task {
+            await previous?.value
+            do {
+                guard let history else { throw StoreError.database }
+                if let message { try await history.add(message) }
+                else { try await history.clear(); notice = "Local conversation history deleted." }
+            } catch { notice = error.localizedDescription }
+        }
+    }
+    private var operation: Task<Void, Never>?
+    private var voiceStart: Task<Void, Never>?
+    private var generation = UUID()
+    private let monitor = NWPathMonitor()
+    @Published var previewState: AssistantState?
+    init(preview: Bool = false, voice:VoiceController = VoiceController()) {
+        self.preview = preview
+        self.voice = voice
+        if !preview { writes = Task {
+            do {
+                let db = try await Task.detached { try HistoryStore() }.value
+                history = db
+                guard !UserDefaults.standard.bool(forKey:"noHistory") else { return }
+                let old = try await db.load()
+                if !discardLoaded { messages = Array((old+messages).suffix(200)) }
+            } catch { notice = error.localizedDescription }
+        }
+        }
+        voice.onLevel = { [weak self] value in if let self, abs(meter.value-value) > 0.025 || (value == 0 && meter.value != 0) { meter.value = value } }
+        voice.onTimeout = { [weak self] in self?.session = false; self?.finishCapture() }
+        voice.onFinal = { [weak self] in self?.finishCapture() }
+        voice.onEnd = { [weak self] in
+            guard let self,state == .speaking else { return }
+            state = busy ? .thinking : .success
+            if !busy { followUp() }
+        }
+        voice.onTranscript = { [weak self] text in self?.heard(text) }
+        voice.onState = { [weak self] state in if state != .success || self?.state == .speaking { self?.state = state } }
+        voice.onError = { [weak self] text in self?.interrupt(); self?.notice = text; self?.state = .error; self?.presentChat?() }
+        if preview { return }
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor [weak self] in guard self?.online != online else { return }; self?.online = online; if self?.busy == false && self?.state != .listening && self?.state != .speaking { self?.state = online ? .idle : .offline } }
+        }
+        monitor.start(queue: DispatchQueue(label: "local.friday.network"))
+    }
+    var greeting:String { profile.greeting(recent:recent) }
+    func append(_ role: String, _ text: String, cloud: Bool = false) {
+        let destination = ProviderKind(rawValue:UserDefaults.standard.string(forKey:"provider") ?? "") ?? .nvidia
+        let message = ChatMessage(role:role,content:text,cloudEligible:cloud,destination:cloud ? destination : nil)
+        messages.append(message)
+        if messages.count > 200 { messages.removeFirst(messages.count - 200) }
+        persist(message)
+    }
+    func submit() {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if CommandRouter.route(profile.localInput(text)) == .local(.cancel) { input = ""; stopPressed(); return }
+        guard !text.isEmpty, !busy, pending == nil else { return }
+        guard text.count <= 8000 else { notice = "Please keep each message under 8,000 characters."; return }
+        quiet?.cancel(); resume?.cancel(); spoken = ""; voiceStart?.cancel(); preparing = false; voice.stop(); input = ""; notice = ""
+        if let reply = localReply(text) { append("user",text); answer(reply); return }
+        let route = CommandRouter.route(profile.localInput(text))
+        let cloud = route == .conversation && (online || localEndpoint) && UserDefaults.standard.bool(forKey:"freeAccess") && UserDefaults.standard.bool(forKey:"cloudConsent")
+        append("user", text, cloud: cloud)
+        switch route {
+        case .blocked: session = false; state = .error; append("assistant","I can’t perform that request. Try ‘help’ for supported commands.")
+        case .local(let command):
+            if case .shortcut(let alias) = command, UserDefaults.standard.string(forKey:"shortcut."+alias) == nil {
+                session = false; append("assistant","Add that exact shortcut name under Settings → General first."); return
+            }
+            if command.needsConfirmation { state = .idle; pending = command; session = false; presentChat?() } else { runLocal(command) }
+        case .conversation: runCloud()
+        }
+    }
+    func answer(_ text: String, cloud: Bool = false) {
+        append("assistant", text, cloud: cloud)
+        state = online ? .success : .offline
+        speakProgress(text,final:true)
+        if voice.playing { state = .speaking } else { followUp() }
+    }
+    func runLocal(_ command: LocalCommand) {
+        busy = true; state = .executing
+        operation = Task {
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { busy = false } }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            do { let response = try await LocalActions().execute(command); guard !Task.isCancelled else { return }; answer(profile.acknowledged(response,recent:recent)) }
+            catch { guard !Task.isCancelled else { return }; session = false; notice = error.localizedDescription; state = .error; append("assistant", error.localizedDescription) }
+        }
+    }
+    func confirm() { guard let command = pending else { return }; pending = nil; runLocal(command) }
+    func cancelPending() { pending = nil; append("assistant","Cancelled. No change made."); state = .cancelled }
+    func runCloud() {
+        guard online || localEndpoint else { session = false; state = .offline; append("assistant","You’re offline. Local commands are still available."); return }
+        guard UserDefaults.standard.bool(forKey: "cloudConsent"), UserDefaults.standard.bool(forKey:"freeAccess") else { session = false; state = .error; append("assistant","Cloud chat is off. In Settings, confirm free access and enable cloud chat. Local commands work without it."); return }
+        busy = true; state = .thinking
+        let token = UUID(); generation = token
+        operation = Task {
+            defer { if generation == token { busy = false; partial = "" } }
+            do {
+                let kind = ProviderKind(rawValue: UserDefaults.standard.string(forKey: "provider") ?? "") ?? .nvidia
+                let endpoint = try kind.base().absoluteString
+                let key = try await Task.detached { try KeychainStore.read(kind) }.value
+                try Task.checkCancellation()
+                let model = UserDefaults.standard.string(forKey: "model.\(kind.rawValue)") ?? kind.defaultModel
+                let system = WireMessage(role:"system",content:profile.prompt(recent:recent))
+                turnStart = Date()
+                let context = ConversationContext.messages(from: kind == .compatible ? Array(messages.suffix(1)) : messages.filter { $0.destination == kind })
+                let response = try await CloudProvider(kind: kind, model: model, key: key, baseOverride:endpoint).streamed(messages:[system]+context) { [weak self] text in
+                    guard let self, generation == token else { return }
+                    if partial.isEmpty && !text.isEmpty { connection = "First token · " + String(Int(Date().timeIntervalSince(turnStart)*1000)) + " ms" }
+                    partial = text
+                    speakProgress(text)
+                }
+                guard !Task.isCancelled, generation == token, UserDefaults.standard.bool(forKey:"cloudConsent") else { return }
+                answer(response, cloud: true)
+            } catch {
+                guard !Task.isCancelled, generation == token else { return }
+                session = false; voice.stop()
+                notice = (error as? URLError)?.code == .timedOut ? "Cloud request timed out. Local commands remain available." : (error as? ProviderError)?.localizedDescription ?? "Cloud request failed. Check your connection and provider settings."
+                connection = notice; state = .error; append("assistant", notice)
+            }
+        }
+    }
+    func drain() async { await writes?.value }
+    func stopPressed() { interrupt(); pending = nil; state = .cancelled }
+    func interrupt() {
+        session = false; preparing = false; quiet?.cancel(); resume?.cancel(); partial = ""; generation = UUID(); operation?.cancel(); operation = nil; voiceStart?.cancel(); voiceStart = nil; voice.stop(); busy = false; state = online ? .idle : .offline
+    }
+    func toggleListening() {
+        if state == .listening { finishCapture(); return }
+        if working { stopPressed(); return }
+        listen()
+    }
+    private var discardLoaded = false
+    func changeRetention() {
+        stopPressed(); discardLoaded = true; messages = []; input = ""
+    }
+    func clearHistory() {
+        interrupt(); pending = nil
+        discardLoaded = true; messages = []; notice = "Clearing history…"; persist(nil)
+    }
+}
+
+@MainActor final class Meter:ObservableObject { @Published var value = 0.0 }
