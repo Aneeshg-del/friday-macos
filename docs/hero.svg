@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390">
+<defs>
+<radialGradient id="space" cx="74%" cy="50%" r="60%"><stop stop-color="#11385e"/><stop offset="1" stop-color="#050912"/></radialGradient>
+<radialGradient id="glow"><stop stop-color="#efffff"/><stop offset=".15" stop-color="#32e5ff"/><stop offset="1" stop-color="#0879d0" stop-opacity="0"/></radialGradient>
+<linearGradient id="thread"><stop stop-color="#9377ff"/><stop offset=".65" stop-color="#45e5ff"/><stop offset="1" stop-color="#ecfeff"/></linearGradient>
+<g id="ring" stroke="url(#thread)" fill="none"><ellipse rx="133" ry="91" stroke-width="1" opacity=".42"/><ellipse rx="123" ry="98" stroke-width="2.6" stroke-dasharray="1 12" stroke-linecap="round"/></g>
+</defs>
+<rect width="1200" height="390" fill="url(#space)" rx="24"/>
+<g transform="translate(900 195)">
+<circle r="93" fill="url(#glow)"/>
+<g fill="none" stroke="#49dcfa"><circle r="155" stroke-dasharray="96 86 10 50"/><circle r="164" opacity=".55" stroke-dasharray="1 6"/></g>
+<use href="#ring" transform="rotate(0)"/>
+<use href="#ring" transform="rotate(15)"/>
+<use href="#ring" transform="rotate(30)"/>
+<use href="#ring" transform="rotate(45)"/>
+<use href="#ring" transform="rotate(60)"/>
+<use href="#ring" transform="rotate(75)"/>
+<use href="#ring" transform="rotate(90)"/>
+<use href="#ring" transform="rotate(105)"/>
+<use href="#ring" transform="rotate(120)"/>
+<use href="#ring" transform="rotate(135)"/>
+<use href="#ring" transform="rotate(150)"/>
+<use href="#ring" transform="rotate(165)"/>
+</g>
+<g font-family="system-ui,sans-serif" fill="#f1f6ff">
+<text x="80" y="121" font-size="19" fill="#6ee8f7" letter-spacing="5">NATIVE macOS ASSISTANT</text>
+<text x="73" y="222" font-size="104" font-weight="600" letter-spacing="16">FRIDAY</text>
+<text x="80" y="282" font-size="28" fill="#c2d1eb">Local commands. Optional AI. Your Mac.</text>
+</g></svg>

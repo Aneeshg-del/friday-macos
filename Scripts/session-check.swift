@@ -1,0 +1,69 @@
+import Foundation
+
+// Compile with Core, AssistantModel, LocalActions, Voice and Storage. No live input.
+@MainActor final class TestOutput: SpeechOutput {
+    var playing = false
+    var finished: (() -> Void)?
+    var pulse: ((Double) -> Void)?
+    var spoken = ""
+    func speak(_ text:String) { spoken = text; playing = true }
+    func cancel() { playing = false }
+}
+@main struct SessionCheck {
+    @MainActor static func main() async throws {
+        UserDefaults.standard.register(defaults:["personName":"Sam","addressMode":"Contextual Mix"])
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let db = try HistoryStore(testDirectory:scratch)
+        try await db.add(ChatMessage(role:"user",content:"Synthetic example"))
+        let saved = try await db.load()
+        precondition(saved.count == 1)
+        try await db.clear()
+        let deleted = try await db.load()
+        precondition(deleted.isEmpty)
+        let output = TestOutput()
+        let voice = VoiceController(output:output)
+        let model = AssistantModel(preview:true,voice:voice)
+        var ambient = false
+        model.ambient = { ambient = true }
+        model.online = false
+        model.input = "calculate 3 + 4"
+        model.submit()
+        try await Task.sleep(for:.milliseconds(100))
+        precondition(output.spoken == "7")
+        model.stopPressed()
+        model.online = true
+        model.session = true
+        voice.onState?(.listening)
+        voice.onTimeout?()
+        precondition(!model.session && ambient)
+        model.session = true
+        voice.onState?(.listening)
+        voice.onTranscript?("Friday, are you there?")
+        precondition(model.input == "Friday, are you there?")
+        voice.onFinal?()
+        precondition(!model.session && model.messages.count == 2)
+        model.submit()
+        precondition(output.spoken.hasPrefix("I’m here") && model.state == .speaking)
+        model.stopPressed()
+        precondition(!output.playing && model.state == .cancelled)
+        model.session = true
+        voice.onState?(.listening)
+        voice.onTranscript?("time")
+        voice.onError?("Device disconnected")
+        try await Task.sleep(for:.milliseconds(1450))
+        precondition(!model.session && model.state == .error && model.input == "time")
+        model.submit()
+        try await Task.sleep(for:.milliseconds(100))
+        precondition(output.spoken.hasSuffix(", Sir.") && output.spoken == model.messages.last?.content)
+        output.playing = false
+        output.finished?()
+        precondition(model.state == .success)
+        model.input = "hello"
+        model.submit()
+        precondition(!output.spoken.contains("Sam"))
+        model.stopPressed()
+        voice.onError?("Speech recognition permission is denied.")
+        precondition(model.state == .error && !model.session)
+        print("Passed isolated SQLite deletion, offline calculation, simulated denial and simulated session timeout, transcript review, local status, interruption, device error, spoken address and spacing")
+    }
+}

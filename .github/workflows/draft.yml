@@ -1,0 +1,19 @@
+name: Draft beta
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  draft:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: Scripts/test.sh && Scripts/package.sh
+      - name: Create a private draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(plutil -extract BetaVersion raw Resources/Info.plist)
+          gh release create "v$version" --target "$GITHUB_SHA" --draft --prerelease --title "FRIDAY $version" --notes-file CHANGELOG.md dist/*

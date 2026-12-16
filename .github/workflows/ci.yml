@@ -1,0 +1,13 @@
+name: Native build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: Scripts/test.sh
+      - run: Scripts/build.sh

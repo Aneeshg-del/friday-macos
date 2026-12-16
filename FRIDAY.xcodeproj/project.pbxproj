@@ -1,0 +1,35 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+00000000000000000000006F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/AssistantModel.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000070 = { isa = PBXBuildFile; fileRef = 00000000000000000000006F; };
+000000000000000000000071 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/FridayApp.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000072 = { isa = PBXBuildFile; fileRef = 000000000000000000000071; };
+000000000000000000000073 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/LocalActions.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000074 = { isa = PBXBuildFile; fileRef = 000000000000000000000073; };
+000000000000000000000075 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/Storage.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000076 = { isa = PBXBuildFile; fileRef = 000000000000000000000075; };
+000000000000000000000077 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/Views.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000078 = { isa = PBXBuildFile; fileRef = 000000000000000000000077; };
+000000000000000000000079 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App/Voice.swift"; sourceTree = SOURCE_ROOT; };
+00000000000000000000007A = { isa = PBXBuildFile; fileRef = 000000000000000000000079; };
+00000000000000000000007B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/CommandRouter.swift"; sourceTree = SOURCE_ROOT; };
+00000000000000000000007C = { isa = PBXBuildFile; fileRef = 00000000000000000000007B; };
+00000000000000000000007D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/Provider.swift"; sourceTree = SOURCE_ROOT; };
+00000000000000000000007E = { isa = PBXBuildFile; fileRef = 00000000000000000000007D; };
+00000000000000000000007F = { isa = PBXFileReference; lastKnownFileType = image.icns; path = Resources/AppIcon.icns; sourceTree = SOURCE_ROOT; };
+000000000000000000000080 = { isa = PBXBuildFile; fileRef = 00000000000000000000007F; };
+000000000000000000000066 = { isa = PBXGroup; children = (00000000000000000000006F,000000000000000000000071,000000000000000000000073,000000000000000000000075,000000000000000000000077,000000000000000000000079,00000000000000000000007B,00000000000000000000007D,00000000000000000000007F,000000000000000000000067); sourceTree = "<group>"; };
+000000000000000000000067 = { isa = PBXGroup; children = (000000000000000000000069); name = Products; sourceTree = "<group>"; };
+000000000000000000000069 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = FRIDAY.app; sourceTree = BUILT_PRODUCTS_DIR; };
+00000000000000000000006A = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000070,000000000000000000000072,000000000000000000000074,000000000000000000000076,000000000000000000000078,00000000000000000000007A,00000000000000000000007C,00000000000000000000007E); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000006B = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000080); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000006C = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+000000000000000000000068 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000006E; buildPhases = (00000000000000000000006A,00000000000000000000006C,00000000000000000000006B); buildRules = (); dependencies = (); name = FRIDAY; productName = FRIDAY; productReference = 000000000000000000000069; productType = "com.apple.product-type.application"; };
+000000000000000000000065 = { isa = PBXProject; attributes = { LastUpgradeCheck = 2720; }; buildConfigurationList = 00000000000000000000006D; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = 000000000000000000000066; productRefGroup = 000000000000000000000067; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000068); };
+000000000000000000000081 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 6.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; };
+000000000000000000000082 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = FRIDAY; PRODUCT_BUNDLE_IDENTIFIER = org.fridaymac.FRIDAY; INFOPLIST_FILE = Resources/Info.plist; CODE_SIGN_ENTITLEMENTS = Resources/FRIDAY.entitlements; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES; ENABLE_APP_SANDBOX = YES; OTHER_LDFLAGS = "-lsqlite3"; COMBINE_HIDPI_IMAGES = YES; SWIFT_EMIT_LOC_STRINGS = NO; }; };
+000000000000000000000083 = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 6.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; };
+000000000000000000000084 = { isa = XCBuildConfiguration; name = Release; buildSettings = { CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO; PRODUCT_NAME = FRIDAY; PRODUCT_BUNDLE_IDENTIFIER = org.fridaymac.FRIDAY; INFOPLIST_FILE = Resources/Info.plist; CODE_SIGN_ENTITLEMENTS = Resources/FRIDAY.entitlements; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES; ENABLE_APP_SANDBOX = YES; OTHER_LDFLAGS = "-lsqlite3"; COMBINE_HIDPI_IMAGES = YES; SWIFT_EMIT_LOC_STRINGS = NO; }; };
+00000000000000000000006D = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000081,000000000000000000000083); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+00000000000000000000006E = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000082,000000000000000000000084); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+}; rootObject = 000000000000000000000065; }

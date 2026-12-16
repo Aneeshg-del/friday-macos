@@ -1,0 +1,11 @@
+# Privacy
+
+There is no analytics backend or mandatory account. Local commands use a fixed router. API credentials are stored in macOS Keychain, separate from preferences and conversation data. Remove keys under Intelligence before changing compatible endpoints. Deleting the app may leave data in the sandbox and Keychain.
+
+When local history is enabled, up to 200 messages are stored in SQLite in the sandbox's Application Support/FRIDAY folder. This is not independently encrypted. Disabling history stops further saves and clears the view. Use Delete local conversation history to clear existing rows. Export creates a plain text copy at your destination. Backups, exports and provider retention are outside FRIDAY's control.
+
+Dictation requires explicit activation. Speech sessions may reopen capture after a reply until stopped or timed out. Disable microphone in Privacy or revoke access in macOS. On-device English is preferred. The optional Apple fallback can send audio to Apple. No wake word runs.
+
+Provider discovery contacts the selected server with its saved credential if present. Test Connection sends a fixed short prompt. Enabled chat sends the personality prompt, preferred names and up to 16 eligible messages for that provider including the current turn. Compatible servers receive only the current turn plus personality. Local command messages are excluded. Never put secrets in chat, greetings or style settings. Local server software may itself use remote models. Use an installed offline model if required.
+
+Folder access uses user-selected bookmarks. Approved Shortcuts can access their own data and networks. Diagnostic switches are local. Developer profiling logs counts and timings, not message contents. Screenshots can show preferences. Capture only in a clean test profile.
