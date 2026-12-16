@@ -8,6 +8,12 @@ Ask for the time, open a project or check your battery from a floating orb. FRID
 
 <p><img src="docs/Panel.png" alt="Conversation with local command suggestions" width="39%"> <img src="docs/Focus.png" alt="Focus window with the particle orb" width="54%"></p>
 
+## A local session in 12 seconds
+
+<img src="docs/Local.gif" width="400" alt="Local time, a calculation and cancellation before a volume change">
+
+Scripted inputs drive the real native conversation view, local router and confirmation flow in an isolated harness. Playback follows the observed timestamps. No volume change, microphone or cloud request was made.
+
 <details><summary>Watch the native state preview at capture speed</summary>
 
 ![Timed recording of the nine states](docs/Lifecycle.gif)
