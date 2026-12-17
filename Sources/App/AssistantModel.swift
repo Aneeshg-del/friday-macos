@@ -32,7 +32,7 @@ enum AssistantState: String, CaseIterable {
         guard !busy, !voice.playing, !preparing, pending == nil else { return }
         if input.nonempty != nil { session = false; presentChat?(); return }
         transcript = ""; notice = ""; preparing = true
-        guard !UserDefaults.standard.bool(forKey:"disableMic") else { preparing = false; session = false; notice = "Microphone disabled in Privacy."; presentChat?(); return }
+        guard !UserDefaults.standard.bool(forKey:"disableMic") else { preparing = false; session = false; state = .idle; notice = "Microphone disabled in Privacy."; presentChat?(); return }
         voice.allowRemote = UserDefaults.standard.bool(forKey:"remoteSpeech")
         voice.captureLimit = session ? duration : 30
         voiceStart = Task {
@@ -169,7 +169,7 @@ enum AssistantState: String, CaseIterable {
         }
         voice.onTranscript = { [weak self] text in self?.heard(text) }
         voice.onState = { [weak self] state in if state != .success || self?.state == .speaking { self?.state = state } }
-        voice.onError = { [weak self] text in self?.interrupt(); self?.notice = text; self?.state = .error; self?.presentChat?() }
+        voice.onError = { [weak self] text in self?.interrupt(); self?.notice = text; self?.state = .idle; self?.presentChat?() }
         if preview { return }
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied

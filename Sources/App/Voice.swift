@@ -121,7 +121,14 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
     var onTimeout:(()->Void)?
     var onFinal:(()->Void)?
     var captureLimit = 30
-    init(output:any SpeechOutput = AppleOutput()) {
+    struct Access {
+        var speech: @Sendable () async -> SFSpeechRecognizerAuthorizationStatus = { await VoiceController.authorization() }
+        var microphone: @Sendable () async -> Bool = { await AVCaptureDevice.requestAccess(for:.audio) }
+        var hasInput: @Sendable () -> Bool = { AVCaptureDevice.default(for:.audio)?.isConnected == true }
+    }
+    private let access:Access
+    init(output:any SpeechOutput = AppleOutput(), access:Access = Access()) {
+        self.access = access
         self.output = output
         super.init()
         output.finished = { [weak self] in self?.onLevel?(0); self?.onEnd?() }
@@ -152,10 +159,19 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         func name(_ n:Int) -> String { ["Not requested","Restricted","Denied","Granted"][min(3,max(0,n))] }
         return "Speech · "+(SFSpeechRecognizer.authorizationStatus() == .denied ? "Denied" : SFSpeechRecognizer.authorizationStatus() == .restricted ? "Restricted" : SFSpeechRecognizer.authorizationStatus() == .authorized ? "Granted" : "Not requested")+"   Microphone · "+name(AVCaptureDevice.authorizationStatus(for:.audio).rawValue)
     }
-    static func requestPermissions() async -> String {
-        let permission = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning:$0) }
+    // TCC can deliver even an already-decided result on a background queue.
+    // Only the waiting task resumes on MainActor. Never isolate the callback.
+    nonisolated static func authorization(
+        request: @Sendable (@escaping @Sendable (SFSpeechRecognizerAuthorizationStatus) -> Void) -> Void = {
+            SFSpeechRecognizer.requestAuthorization($0)
         }
+    ) async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            request { @Sendable status in continuation.resume(returning:status) }
+        }
+    }
+    static func requestPermissions() async -> String {
+        let permission = await authorization()
         if permission == .authorized && !UserDefaults.standard.bool(forKey:"disableMic") {
             _ = await AVCaptureDevice.requestAccess(for:.audio)
         }
@@ -164,25 +180,31 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
     func start() async {
         guard !Task.isCancelled else { return }
         stop()
-        let auth = await withCheckedContinuation { continuation in SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) } }
-        guard !Task.isCancelled else { return }
+        let sessionID = recognitionID
+        let auth = await access.speech()
+        guard !Task.isCancelled, recognitionID == sessionID else { return }
         guard auth == .authorized else { onError?("Speech recognition permission is denied. Enable FRIDAY in System Settings → Privacy & Security → Speech Recognition, or type instead."); return }
-        let mic = await AVCaptureDevice.requestAccess(for: .audio)
-        guard !Task.isCancelled else { return }
+        let mic = await access.microphone()
+        guard !Task.isCancelled, recognitionID == sessionID else { return }
         guard mic else { onError?("Microphone permission is denied. Enable FRIDAY in System Settings → Privacy & Security → Microphone, or type instead."); return }
+        guard access.hasInput() else { onError?("No microphone is connected. Select an input in System Settings → Sound, then try again."); return }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier:UserDefaults.standard.string(forKey:"recognitionLocale") == "te-IN" ? "te-IN":"en-US")), recognizer.isAvailable else { onError?("Speech recognition is unavailable. Use text input."); return }
         guard recognizer.supportsOnDeviceRecognition || allowRemote else { onError?("On-device recognition for this language is unavailable. To use Apple’s remote recognition, explicitly enable it in Settings. Audio may then be sent to Apple."); return }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         request.shouldReportPartialResults = true
-        self.request = request
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { self.request = nil; onError?("No usable microphone is available."); return }
-        let sessionID = UUID(); recognitionID = sessionID
+        let hardware = input.inputFormat(forBus:0)
+        guard !hasTap, hardware.sampleRate > 0, hardware.channelCount > 0,
+              format.sampleRate > 0, format.channelCount > 0 else {
+            onError?("Microphone input is unavailable. Check Sound → Input and try again.")
+            return
+        }
+        self.request = request
         input.installTap(onBus:0,bufferSize:1024,format:format,block:tap(request,sessionID))
         hasTap = true
-        recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let final = result?.isFinal ?? false
             let failed = error != nil
@@ -195,7 +217,7 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         do {
             engine.prepare(); try engine.start(); onState?(.listening)
             let limit = captureLimit
-            timeout = Task { [weak self] in try? await Task.sleep(for: .seconds(limit)); guard !Task.isCancelled else { return }; self?.stopListening(); self?.onState?(.idle); self?.onTimeout?() }
+            timeout = Task { [weak self] in try? await Task.sleep(for: .seconds(limit)); guard !Task.isCancelled, self?.recognitionID == sessionID else { return }; self?.stopListening(); self?.onState?(.idle); self?.onTimeout?() }
         } catch { stopListening(); onError?("Microphone could not start. Check the selected input device.") }
     }
     // Audio engine taps run on a real-time thread, outside MainActor.

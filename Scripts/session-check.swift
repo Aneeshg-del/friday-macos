@@ -1,4 +1,5 @@
 import Foundation
+import Speech
 
 // Compile with Core, AssistantModel, LocalActions, Voice and Storage. No live input.
 @MainActor final class TestOutput: SpeechOutput {
@@ -51,7 +52,7 @@ import Foundation
         voice.onTranscript?("time")
         voice.onError?("Device disconnected")
         try await Task.sleep(for:.milliseconds(1450))
-        precondition(!model.session && model.state == .error && model.input == "time")
+        precondition(!model.session && model.state == .idle && !model.notice.isEmpty && model.input == "time")
         model.submit()
         try await Task.sleep(for:.milliseconds(100))
         precondition(output.spoken.hasSuffix(", Sir.") && output.spoken == model.messages.last?.content)
@@ -63,7 +64,35 @@ import Foundation
         precondition(!output.spoken.contains("Sam"))
         model.stopPressed()
         voice.onError?("Speech recognition permission is denied.")
-        precondition(model.state == .error && !model.session)
+        precondition(model.state == .idle && !model.notice.isEmpty && !model.session)
+        for _ in 0..<30 {
+            let status = await VoiceController.authorization { reply in
+                DispatchQueue.global().async { reply(.authorized) }
+            }
+            precondition(status == .authorized)
+        }
+        for kind in 0...2 {
+            let access = VoiceController.Access(speech:{ kind == 0 ? .denied : .authorized },
+                                                microphone:{ kind != 1 },hasInput:{ false })
+            let instance = AssistantModel(preview:true,voice:VoiceController(output:output,access:access))
+            for _ in 0..<5 {
+                instance.beginSession()
+                try await Task.sleep(for:.milliseconds(50))
+                precondition(instance.state == .idle && !instance.working && !instance.session)
+                precondition(instance.notice.contains(["Speech recognition permission","Microphone permission","No microphone"][kind]))
+            }
+        }
+        let slow = VoiceController.Access(speech:{
+            try? await Task.sleep(for:.milliseconds(100))
+            return .authorized
+        },microphone:{ fatalError("Cancelled startup requested the microphone") })
+        let interrupted = AssistantModel(preview:true,voice:VoiceController(output:output,access:slow))
+        interrupted.beginSession()
+        try await Task.sleep(for:.milliseconds(15))
+        interrupted.interrupt()
+        try await Task.sleep(for:.milliseconds(150))
+        precondition(!interrupted.working && interrupted.state == .idle && interrupted.notice.isEmpty)
+        print("Passed background authorization, speech and microphone denials, missing input and cancelled startup")
         print("Passed isolated SQLite deletion, offline calculation, simulated denial and simulated session timeout, transcript review, local status, interruption, device error, spoken address and spacing")
     }
 }

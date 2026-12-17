@@ -161,7 +161,13 @@ final class FloatingPanel: NSPanel {
         if CommandLine.arguments.contains("--chat") || CommandLine.arguments.contains("--smoke-test") { showPanel() } else { showOrb() }
         if CommandLine.arguments.contains("--orb-demo") { preview() }
         if CommandLine.arguments.contains("--focus") { focusWindow() }
-        if CommandLine.arguments.contains("--smoke-test") { Task { await smokeTest() } }
+        if CommandLine.arguments.contains("--smoke-test") {
+            Task {
+                if ProcessInfo.processInfo.environment["FRIDAY_TEST_LOCAL_CAPTURE"] == "1" {
+                    await verifyVoiceSession()
+                } else { await smokeTest() }
+            }
+        }
     }
     private func showWelcome() {
         let w = NSWindow(contentRect:NSRect(x:0,y:0,width:600,height:560),styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
@@ -359,6 +365,47 @@ final class FloatingPanel: NSPanel {
         model.interrupt()
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
+    }
+    // Explicit installed-build test only. Never submit a transcript or use remote recognition.
+    private func verifyVoiceSession() async {
+        let output = AppleOutput()
+        let probe = AssistantModel(preview:true,voice:VoiceController(output:output))
+        let path = URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("voice-check-\(ProcessInfo.processInfo.processIdentifier).txt")
+        var rows = [VoiceController.permissionSummary]
+        func record(_ row:String) {
+            rows.append(row)
+            try? rows.joined(separator:"\n").write(to:path,atomically:true,encoding:.utf8)
+        }
+        defer { probe.interrupt(); record("finished"); NSApp.terminate(nil) }
+        guard !UserDefaults.standard.bool(forKey:"disableMic") else { record("disabled by preference"); return }
+        record("checking permissions")
+        _ = await VoiceController.requestPermissions()
+        record(VoiceController.permissionSummary)
+        var buffers = 0
+        probe.voice.onTranscript = nil
+        probe.voice.onLevel = { _ in
+            if probe.state == .listening { buffers += 1 }
+        }
+        for i in 0..<6 {
+            if i == 3 {
+                probe.voice.speak("Ready when you are.")
+                try? await Task.sleep(for:.milliseconds(950))
+                record("preview active=\(probe.voice.playing) neural=\(output.usedNeural)")
+            }
+            buffers = 0
+            probe.beginSession()
+            probe.voice.allowRemote = false
+            for _ in 0..<100 where probe.preparing { try? await Task.sleep(for:.milliseconds(40)) }
+            try? await Task.sleep(for:.milliseconds(480))
+            let listening = probe.state == .listening
+            let received = buffers
+            let notice = probe.notice
+            if i.isMultiple(of:2) { probe.interrupt() } else { probe.stopPressed() }
+            try? await Task.sleep(for:.milliseconds(100))
+            let stopped = !probe.working && !probe.session && probe.state != .listening
+            record("cycle \(i+1) listening=\(listening) buffers=\(received) stopped=\(stopped) \(notice)")
+            if !listening { break }
+        }
     }
     // Explicit developer mode: read-only local diagnostics; no microphone, key or network requests.
     private func smokeTest() async {
