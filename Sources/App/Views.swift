@@ -21,17 +21,29 @@ extension AssistantState {
 
 struct EnergyOrb: View {
     let state: AssistantState
+    @AppStorage("orbReduced") private var reduced = false
+    @ObservedObject private var resources = OrbResources.shared
     let active: Bool
     var level = 0.0
     @Environment(\.accessibilityReduceMotion) var still
     var body: some View {
         let low = ProcessInfo.processInfo.isLowPowerModeEnabled
-        let paused = !active || still || state == .offline || (low && state == .idle)
+        let paused = !active || still || reduced || state == .offline || (low && state == .idle)
+        Group {
+        if state == .idle && !CommandLine.arguments.contains("--legacy-orb") {
+            GeometryReader { g in
+                IdleTexture(size:min(g.size.width,g.size.height),motion:!paused)
+            }
+        } else if !paused, state != .idle, let pipeline = resources.pipeline {
+            MetalField(pipeline:pipeline,state:state,level:level,fps:low ? 24:60)
+        } else {
         TimelineView(.animation(minimumInterval: state == .idle ? 0.5 : low ? 1.0/24 : 1.0/60, paused: paused)) { date in
             let _ = active ? UIProbe.tick(state) : ()
-            CoreField(time: still ? 0 : date.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6283.185307), phase: state.index, level: still ? 0 : level)
+            CoreField(time: still || reduced ? 0 : date.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6283.185307), phase: state.index, level: still || reduced ? 0 : level)
                 .id(state).transition(.opacity)
-        }.animation(still ? nil : .easeInOut(duration:0.28),value:state).allowsHitTesting(false).accessibilityLabel("FRIDAY: \(state.rawValue)")
+        }
+        }
+        }.animation(still || reduced ? nil : .easeInOut(duration:0.28),value:state).allowsHitTesting(false).accessibilityLabel("FRIDAY: \(state.rawValue)")
     }
 }
 
@@ -107,6 +119,20 @@ struct CoreField: View {
         }
     }
 }
+/// Token arrivals only invalidate the text surface, never the whole orb or transcript.
+private struct StreamText:View {
+    @ObservedObject var stream:ReplyStream
+    var fallback:String?
+    var body:some View {
+        if let fallback {
+            Text(stream.text.isEmpty ? fallback : stream.text)
+                .lineLimit(3,reservesSpace:true).multilineTextAlignment(.center)
+        } else if !stream.text.isEmpty {
+            Text(stream.text).textSelection(.enabled)
+        }
+    }
+}
+
 struct ConversationView: View {
     @ObservedObject var model: AssistantModel
     let settings: () -> Void
@@ -149,7 +175,7 @@ struct ConversationView: View {
                                     Text(message.content).font(.system(size: 13)).lineSpacing(4).textSelection(.enabled).foregroundStyle(.white.opacity(0.9))
                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(message.role == "user" ? .white.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 11)).id(message.id)
                             }
-                            if !model.partial.isEmpty { Text(model.partial).textSelection(.enabled).id("partial") }
+                            StreamText(stream:model.stream).id("partial")
                         }.padding(20)
                     }.defaultScrollAnchor(.bottom).onChange(of: model.messages.last?.id) { _, _ in if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
@@ -297,6 +323,9 @@ struct FridaySettings: View {
         .onDisappear { key = ""; test?.cancel(); test = nil }
         .alert("Delete local history?",isPresented:$deleteConfirmation) { Button("Delete",role:.destructive){model.clearHistory();status=model.notice}; Button("Cancel",role:.cancel){} }
     }
+    @AppStorage("sass") var sass = 7
+    @AppStorage("warmth") var warmth = 8
+    @AppStorage("professionalism") var professionalism = 9
     var personality:some View {
         Section("Personality") {
             TextField("Your name",text:$person)
@@ -306,15 +335,39 @@ struct FridaySettings: View {
             Text("Contextual Mix uses Sir for work and commands, and your name for personal moments. Most replies omit both.").font(.caption)
             TextField("Greeting",text:$greeting)
             Text("Use {time} and {address} to personalise the greeting.").font(.caption)
+            Stepper("Dry wit · \(sass)/10",value:$sass,in:0...10)
+            Stepper("Warmth · \(warmth)/10",value:$warmth,in:0...10)
+            Stepper("Professionalism · \(professionalism)/10",value:$professionalism,in:0...10)
             TextField("Conversation style",text:$style,axis:.vertical).lineLimit(3...8)
-            Button("Restore defaults") { person=""; assistant="FRIDAY"; style=Personality.style; gap=2; mode=AddressMode.none.rawValue; greeting="{time}, {address}." }
+            Button("Restore defaults") { person=""; assistant="FRIDAY"; style=Personality.style; sass=7; warmth=8; professionalism=9; gap=2; mode=AddressMode.none.rawValue; greeting="{time}, {address}." }
         }
     }
+    @AppStorage("kokoro") var neural = false
+    @AppStorage("speechPeer") var peer = Data()
+    @AppStorage("recognitionLocale") var recognitionLocale = "en-US"
     var voices:some View {
         Group {
             Section("Voice Studio") {
-                Picker("Voice",selection:$voiceID) {
-                    Text("Automatic · Irish English preferred").tag("")
+                Picker("Dictation",selection:$recognitionLocale) {
+                    Text("English").tag("en-US")
+                    Text("తెలుగు · subject to system support").tag("te-IN")
+                }
+                HStack {
+                    Toggle("Kokoro · British English",isOn:$neural).disabled(peer.count != 32)
+                    Button(peer.count == 32 ? "Pair again…" : "Pair local voice…") {
+                        let panel = NSOpenPanel()
+                        panel.message = "Choose FridayVoice.pub from your local FridayVoice folder."
+                        if panel.runModal() == .OK, let url = panel.url, url.lastPathComponent == "FridayVoice.pub",
+                           let bytes = try? Data(contentsOf:url), bytes.count == 32 {
+                            model.interrupt()
+                            peer = bytes
+                            neural = true
+                        }
+                    }
+                }
+                Text("Optional local companion. Encrypted speech text stays on this Mac. Apple handles Telugu and takes over if the companion is unavailable. Pitch applies to Apple voices.").font(.caption)
+                Picker("Apple voice",selection:$voiceID) {
+                    Text("Automatic · enhanced Irish or British, then Irish").tag("")
                     ForEach(AppleOutput.voices,id:\.identifier) { v in Text(v.name+" · "+v.language+" · "+(v.quality == .premium ? "Premium" : v.quality == .enhanced ? "Enhanced" : "Default")).tag(v.identifier) }
                 }
                 Text("Irish English · "+(AppleOutput.irish.map(\.name).joined(separator:", ").nonempty ?? "Using system fallback"))
@@ -326,7 +379,7 @@ struct FridaySettings: View {
                 HStack {
                     Button("Preview") { model.interrupt(); model.voice.speak(examples[sentence]) }.disabled(model.muted)
                     Button("Stop") { model.stopPressed() }
-                    Button("Reset voice") { speed=0.48; pitch=1; volume=1; voiceID=""; for word in AppleOutput.names { UserDefaults.standard.removeObject(forKey:"pron."+word) } }
+                    Button("Reset voice") { model.interrupt(); neural=false; peer=Data(); recognitionLocale="en-US"; speed=0.48; pitch=1; volume=1; voiceID=""; for word in AppleOutput.names { UserDefaults.standard.removeObject(forKey:"pron."+word) } }
                 }
             }
             Section("Pronunciation · spell the sound") {
@@ -511,7 +564,7 @@ struct Studio: View {
                     }.frame(width:240)
                 }
             } else {
-                Text(model.partial.isEmpty ? (model.messages.last?.content ?? model.greeting) : model.partial).lineLimit(3).multilineTextAlignment(.center)
+                StreamText(stream:model.stream,fallback:model.messages.last?.content ?? model.greeting)
                 HStack {
                     TextField("Ask FRIDAY",text:$model.input).onSubmit { model.submit() }
                     if model.pending != nil {
@@ -772,5 +825,182 @@ struct HistoryExport:View {
                 }.disabled(selected.isEmpty)
             }
         }.padding().frame(width:510,height:430)
+    }
+}
+
+import MetalKit
+
+// Geometry stays on the GPU. SwiftUI only supplies semantic changes and audio level.
+private struct MetalField:NSViewRepresentable {
+    let pipeline:OrbPipeline
+    let state:AssistantState
+    let level:Double
+    let fps:Int
+    func makeNSView(context:Context)->OrbGPUView { OrbGPUView(pipeline) }
+    func updateNSView(_ view:OrbGPUView,context:Context) {
+        view.transition(to:Float(state.index))
+        view.target = Float(level)
+        view.preferredFramesPerSecond = fps
+    }
+    static func dismantleNSView(_ view:OrbGPUView, coordinator:()) { view.isPaused = true }
+}
+
+final class OrbPipeline:Sendable {
+    let queue:any MTLCommandQueue
+    let program:any MTLRenderPipelineState
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(), let commands = device.makeCommandQueue(),
+              let lib = try? device.makeLibrary(source:Self.source,options:nil) else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = lib.makeFunction(name:"field")
+        d.fragmentFunction = lib.makeFunction(name:"light")
+        let color = d.colorAttachments[0]!
+        color.pixelFormat = .bgra8Unorm
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .one
+        color.destinationRGBBlendFactor = .one
+        color.destinationAlphaBlendFactor = .one
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor:d) else { return nil }
+        queue = commands
+        program = pipeline
+    }
+    static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Vertex { float4 pos [[position]]; float4 tint; float2 local; float seed; };
+    vertex Vertex field(uint v [[vertex_id]], uint j [[instance_id]], constant float4& p [[buffer(0)]],
+                        constant uint& pass [[buffer(1)]], constant float4& motion [[buffer(2)]]) {
+        float t=p.x, side=p.w;
+        int s=int(p.y);
+        float k=mix(1.,0.,motion.y);
+        int old=int(motion.x);
+        float think=(old==2)*k+(s==2)*motion.y, run=(old==3)*k+(s==3)*motion.y;
+        float done=(old==5)*k+(s==5)*motion.y, cancel=(old==6)*k+(s==6)*motion.y;
+        float fault=(old==7)*k+(s==7)*motion.y;
+        float wave=(s==1||s==4) ? .15+p.z : 0.;
+        float3 palette[]={float3(.1,.85,1),float3(.1,1,.8),float3(.7,.48,1),float3(1,.57,.1),
+                          float3(.28,.72,1),float3(.2,1,.82),float3(.36,.34,1),float3(1,.16,.4),float3(.5)};
+        float3 c=mix(palette[old],palette[s],motion.y), indigo=float3(.36,.34,1);
+        float alpha=1, seed=0;
+        float2 xy, local=0;
+        uint n=side>360 ? 180:60, bands=side>360 ? 20:12;
+        float2 corner=float2(v%2,v/2)*2-1;
+        if(pass==0) {
+            xy=local=corner;
+            seed=.13+wave*.07+think*.08;
+        } else if(pass==3) {
+            float a=float(j)*2.39996+motion.z+t*.02+motion.w;
+            xy=float2(cos(a),-sin(a))*.71*sqrt(float(j+1)/220)*(.96+.26*sin(a*3+t*.4));
+            local=corner; xy+=corner*max(1.4/side,.003);
+            alpha=.52;
+        } else if(pass==4) {
+            float a=float(j)*2.1+t*(j==1 ? -1:1)*(.6+run*2)+float(v/2)/64*(.65+run*2+done*1.4);
+            xy=float2(cos(a),-sin(a))*(.71*(1.23+float(j)*.05)+(float(v%2)*2-1)*2/side);
+            alpha=.65;
+        } else {
+            uint k=pass==1 ? j:j/(n/3), i=pass==1 ? v/2:(j%(n/3))*3+(3-k%3)%3;
+            float b=float(k)*6.283185/bands,u=float(i)*6.283185/n;
+            float a=u+motion.z;
+            float dep=cos(b+2*u+t*.4), tilt=sin(b+t*.3)*.32+run*.55;
+            float r=.88+.023*sin(t*1.5)-think*.17-cancel*.32+done*.1+.095*dep;
+            r+=(sin(3*u+b+t*.7)*.15+cos(5*u-b+t*.4)*.08)*(.6+think);
+            r+=wave*.19*sin(7*u-5*t+b)+fault*.075*sin(17*u+b+t*6)+.12*done*sin(b-t*3);
+            xy=.71*float2(cos(a)*r+fault*sign(sin(a))*.14,-sin(a)*r*(1-tilt*tilt)-cos(a)*tilt*.42);
+            if(pass==1) {
+                if(k%3==0) c=indigo;
+                xy+=float2(cos(a),-sin(a))*(float(v%2)*2-1)*max(1./side,.0013);
+                alpha=.13;
+            } else {
+                uint h=(i+k*5)%4;
+                if(h==1) c=indigo;
+                if(h==2) c=float3(1);
+                local=corner; xy+=corner*max(1.5/side,.0035)*(1.3+dep*.65);
+                alpha=.65;
+            }
+        }
+        return {float4(xy,0,1),float4(c*alpha,alpha),local,seed};
+    }
+    fragment float4 light(Vertex in [[stage_in]]) {
+        float d=length(in.local);
+        if(in.seed>0) {
+            float glow=mix(.36,.05,smoothstep(0.,.4,d))+.13*smoothstep(.4,.7,d);
+            float core=1-smoothstep(0.,in.seed,d);
+            float alpha=min(1.,glow*(1-smoothstep(.7,1.,d))+core);
+            return float4(mix(in.tint.rgb,float3(1),pow(core,3.))*alpha,alpha);
+        }
+        return in.tint*(1-smoothstep(.53,1.,d));
+    }
+    """
+}
+
+@MainActor final class OrbResources:ObservableObject {
+    static let shared = OrbResources()
+    @Published var pipeline:OrbPipeline?
+    private init() {
+        guard !CommandLine.arguments.contains("--canvas") else { return }
+        Task {
+            pipeline = await Task.detached(priority:.utility) { OrbPipeline() }.value
+        }
+    }
+}
+
+final class OrbGPUView:MTKView {
+    let pipeline:OrbPipeline
+    var target:Float = 0
+    private var phase:Float = 0, previous:Float = 0, spin:Float = 0, drift:Float = 0
+    private var changed = CACurrentMediaTime(), last = CACurrentMediaTime()
+    func transition(to next:Float) {
+        guard next != phase else { return }
+        previous = phase
+        phase = next
+        changed = CACurrentMediaTime()
+    }
+    private var level:Float = 0
+    private let epoch = CACurrentMediaTime()
+    init(_ resource:OrbPipeline) {
+        pipeline = resource
+        super.init(frame:.zero,device:resource.queue.device)
+        layer?.isOpaque = false
+        clearColor = MTLClearColorMake(0,0,0,0)
+    }
+    required init(coder:NSCoder) { fatalError() }
+    override var isOpaque:Bool { false }
+    override func draw(_ rect:NSRect) {
+        guard window?.occlusionState.contains(.visible) == true, drawableSize.width > 0,
+              let buffer = pipeline.queue.makeCommandBuffer(), let descriptor = currentRenderPassDescriptor,
+              let drawable = currentDrawable, let encoder = buffer.makeRenderCommandEncoder(descriptor:descriptor) else { return }
+        level += (target-level)*0.25
+        let side = Float(min(drawableSize.width,drawableSize.height))
+        let now = CACurrentMediaTime()
+        let dt = Float(min(now-last,0.05))
+        last = now
+        let rate:Float = phase == 2 ? 1.3 : phase == 3 ? 1 : phase == 6 ? -0.4 : 0.2
+        spin += rate*dt
+        drift += ((phase == 2 ? 1.5 : 0.2)-rate)*dt
+        var motion = SIMD4<Float>(previous,min(1,Float(now-changed)/0.22),spin,drift)
+        var p = SIMD4<Float>(Float(now-epoch),phase,level,side)
+        encoder.setRenderPipelineState(pipeline.program)
+        encoder.setVertexBytes(&p,length:16,index:0)
+        encoder.setVertexBytes(&motion,length:16,index:2)
+        let n = side > 360 ? 180:60, bands = side > 360 ? 20:12
+        func strip(_ pass:UInt32,_ count:Int,_ instances:Int) {
+            var pass = pass
+            encoder.setVertexBytes(&pass,length:4,index:1)
+            encoder.drawPrimitives(type:.triangleStrip,vertexStart:0,vertexCount:count,instanceCount:instances)
+        }
+        strip(0,4,1)
+        strip(1,(n+1)*2,bands)
+        strip(2,4,n/3*bands)
+        strip(3,4,220)
+        strip(4,130,3)
+        encoder.endEncoding()
+        #if WORKLOAD
+        drawable.addPresentedHandler { d in
+            let stamp = d.presentedTime
+            Task { @MainActor in FrameClock.presented.append(stamp) }
+        }
+        #endif
+        buffer.present(drawable)
+        buffer.commit()
     }
 }

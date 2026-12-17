@@ -34,3 +34,34 @@ final class BetaTests:XCTestCase {
         XCTAssertFalse(profile.greeting(recent:[]).contains(","))
     }
 }
+
+final class FluidityTests:XCTestCase {
+    func testSpeechBoundary() {
+        XCTAssertNil(SpokenReply.summary("Partially streamed",final:false))
+        XCTAssertNil(SpokenReply.summary("\nNot yet",final:false))
+        XCTAssertNil(SpokenReply.summary("Ask Dr. Smith",final:false))
+        XCTAssertEqual(SpokenReply.summary("The answer is 3.14. Next",final:false),"The answer is 3.14.")
+        XCTAssertEqual(SpokenReply.summary("It’s ready.\n- First\n- Second",final:true),"It’s ready.")
+        XCTAssertEqual(SpokenReply.summary("-8",final:true),"-8")
+        XCTAssertEqual(SpokenReply.summary("నమస్తే! ఎలా ఉన్నారు?",final:false),"నమస్తే!")
+    }
+    func testVisualOnly() {
+        for sample in ["1. open Finder","• open Mail","| A | B |","**Title**","[site](https://example.com)","Visit example.org now.","```swift\nprint(1)","`x`","git status","- task","https://example.com"] {
+            XCTAssertNil(SpokenReply.summary(sample,final:false))
+            XCTAssertEqual(SpokenReply.summary(sample,final:true),"I’ve put the details in chat.")
+        }
+        XCTAssertFalse(SpokenReply.summary("Try system info • open Chrome",final:true)!.contains("•"))
+    }
+    func testCharacterControls() {
+        let id = UUID().uuidString
+        let d = UserDefaults(suiteName:id)!
+        defer { d.removePersistentDomain(forName:id) }
+        let p = Personality(d)
+        XCTAssertEqual([p.sass,p.warmth,p.professionalism],[7,8,9])
+        d.set(0,forKey:"sass")
+        let prompt = p.prompt(recent:[])
+        for term in ["sass 0/10","Telugu","Avoid sarcasm","Challenge risky choices"] {
+            XCTAssertTrue(prompt.contains(term))
+        }
+    }
+}

@@ -90,6 +90,9 @@ struct Personality {
     var name: String { defaults.string(forKey:"personName")?.nonempty ?? "" }
     var assistant: String { defaults.string(forKey:"assistantName")?.nonempty ?? "FRIDAY" }
     static let style = "Concise, intelligent, calm, warm and professionally composed. Use occasional dry humour. Be proactive only within authorised boundaries. Respectfully challenge poor decisions with reasons and alternatives. Avoid flattery, reflexive agreement, generic motivation and repetitive greetings."
+    var sass:Int { defaults.object(forKey:"sass") as? Int ?? 7 }
+    var warmth:Int { defaults.object(forKey:"warmth") as? Int ?? 8 }
+    var professionalism:Int { defaults.object(forKey:"professionalism") as? Int ?? 9 }
     func localInput(_ text:String) -> String {
         let prefix = #"(?i)^(?:hey[ ]+)?"# + NSRegularExpression.escapedPattern(for:assistant) + #"[, ]+"#
         return text.replacingOccurrences(of:prefix,with:"",options:.regularExpression)
@@ -127,6 +130,8 @@ struct Personality {
         } }
         return """
         You are \(assistant). \(defaults.string(forKey:"personalityStyle")?.nonempty ?? Self.style)
+        Match the user's English, Telugu, or natural code-switching, including Romanised Telugu. Lead with the answer in a short spoken sentence before formatting details.
+        Warmth \(warmth)/10, professionalism \(professionalism)/10, sass \(sass)/10. Use understated British wit sparingly when invited. At zero sass use none. Never force jokes. Avoid sarcasm or teasing entirely during serious, sensitive or distressing conversations. Challenge risky choices respectfully and explain a safer alternative.
         \(advice) Preserve continuity. Avoid greeting again mid-conversation. Do not invent facts, actions, memories, system information or events. Be clear about uncertainty. You are the conversational part of a native Mac assistant. Its separate local router handles approved commands. You cannot run actions or claim they ran. For an introduction, describe that distinction naturally. Use only the supplied chat context. Never request secrets.
         """
     }
@@ -189,4 +194,34 @@ struct OrbLayout {
         let x = dockRight.map { $0 ? right : screen.minX } ?? fit(point.x,screen.minX,right)
         return CGPoint(x:x,y:fit(point.y,screen.minY,screen.maxY-size))
     }
+}
+
+/// Display text stays intact. Speak at most one self-contained lead per turn.
+enum SpokenReply {
+    static func summary(_ text:String, final:Bool) -> String? {
+        let prefix = String(text.prefix(512).drop(while: { $0.isWhitespace }))
+        if prefix.hasPrefix("Try system info •") {
+            return final ? "I can check your Mac, open apps and run approved shortcuts. The full list is in chat." : nil
+        }
+        if prefix.hasPrefix("Asked your default browser to open ") {
+            return final ? "I’ve asked your browser to open that site." : nil
+        }
+        let fallback = final ? (prefix.hasTelugu ? "వివరాలు చాట్‌లో ఉన్నాయి." : "I’ve put the details in chat.") : nil
+        guard let first = prefix.split(whereSeparator: \.isNewline).first else { return nil }
+        var lead = String(first).trimmingCharacters(in:.whitespaces)
+        if let end = lead.range(of:#"[.!?।](?=\s)"#,options:.regularExpression) {
+            lead = String(lead[..<end.upperBound])
+            if lead.range(of:#"(?i)\b(mr|mrs|ms|dr|prof|e\.g|i\.e|etc|vs|[a-z])\.$"#,options:.regularExpression) != nil {
+                return fallback
+            }
+        } else if !final && !prefix.contains(where: \.isNewline) { return nil }
+        guard lead.count <= 200, !lead.isEmpty,
+              lead.range(of:#"(?i)(?:^[-+>~](?![0-9])|^\d+[.)](?:\s|$)|[\x60*_#|•<>\[\]{}\\/@=]|www\.|https?:|\w\.\w*[a-z]|^\s*(?:sudo|git|npm|brew|curl|python3?|swift|cd|ls|rm|echo|pip|mkdir)\s|^\$|:$)"#,options:.regularExpression) == nil
+        else { return fallback }
+        return lead
+    }
+}
+
+extension String {
+    var hasTelugu: Bool { unicodeScalars.contains { (0x0C00...0x0C7F).contains($0.value) } }
 }

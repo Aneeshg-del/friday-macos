@@ -4,6 +4,9 @@ import Network
 enum AssistantState: String, CaseIterable {
     case idle = "Ready", listening = "Listening", thinking = "Thinking", executing = "Executing", speaking = "Speaking", success = "Complete", cancelled = "Cancelled", error = "Needs attention", offline = "Offline"
 }
+@MainActor final class ReplyStream: ObservableObject {
+    @Published var text = ""
+}
 @MainActor final class AssistantModel: ObservableObject {
     let meter = Meter()
     private let preview:Bool
@@ -15,7 +18,7 @@ enum AssistantState: String, CaseIterable {
     var ambient: (() -> Void)?
     private var quiet:Task<Void,Never>?
     private var resume:Task<Void,Never>?
-    private var spoken = ""
+    private var didSpeak = false
     private var turnStart = Date()
     private var transcript = ""
     private var duration:Int { max(10,UserDefaults.standard.integer(forKey:"sessionSeconds")) }
@@ -66,21 +69,31 @@ enum AssistantState: String, CaseIterable {
         }
     }
     private func speakProgress(_ text:String, final:Bool = false) {
-        guard !muted,text.hasPrefix(spoken) else { return }
-        var tail = String(text.dropFirst(spoken.count))
-        if !final {
-            guard let end = tail.range(of:#"[.!?]\s"#,options:.regularExpression) else { return }
-            tail = String(tail[..<end.upperBound])
-        }
-        spoken += tail
-        if let phrase = tail.nonempty { voice.speak(phrase) }
+        guard !muted, !didSpeak, let phrase = SpokenReply.summary(text,final:final) else { return }
+        didSpeak = true
+        voice.speak(phrase)
     }
     func localReply(_ text:String) -> String? {
         let t = profile.localInput(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:"!?. "))
-        if ["hi","hello","hey","hey friday","hello "+profile.assistant.lowercased(),"hi "+profile.assistant.lowercased(),"good morning","good evening","good afternoon"].contains(t) {
-            return messages.isEmpty || recent.last == greeting ? "What’s on your mind?" : greeting
+        if ["నమస్తే","హాయ్","హలో","namaskaram","హాయ్ friday"].contains(t) {
+            let title = profile.address(personal:true,recent:recent).map { ", "+$0 } ?? ""
+            return recent.last?.hasTelugu == true ? "చెప్పండి, ఏం చేద్దాం?" : "నమస్తే"+title+"! ఎలా ఉన్నారు?"
         }
-        if ["how are you","are you there","status","are you online","who are you"].contains(t) {
+        if ["ఎలా ఉన్నావు","ఎలా ఉన్నారు","ela unnav","ela unnaru"].contains(t) {
+            return t.hasTelugu ? "నేను సిద్ధంగా ఉన్నాను. మీరు ఎలా ఉన్నారు?" : "Ready when you are. Meeru ela unnaru?"
+        }
+        if t == "how are you" {
+            if profile.sass >= 6 && profile.professionalism < 10 && recent.isEmpty {
+                return "In good form, even without coffee. How are you?"
+            }
+            return profile.warmth >= 6 ? "I’m here with you. How’s your day going?" : "Ready to help."
+        }
+        if ["hi","hello","hey","hey friday","hello "+profile.assistant.lowercased(),"hi "+profile.assistant.lowercased(),"good morning","good evening","good afternoon"].contains(t) {
+            if messages.isEmpty { return greeting }
+            let question = profile.warmth >= 6 ? "What’s on your mind?" : "How can I help?"
+            return recent.last == question ? "I’m listening." : question
+        }
+        if ["are you there","status","are you online","who are you"].contains(t) {
             return "I’m here. Local commands are ready. " + (online ? (connection == "Not tested" ? "Cloud access hasn’t been tested." : connection) : "You’re offline.")
         }
         return nil
@@ -99,7 +112,11 @@ enum AssistantState: String, CaseIterable {
         }
     }
     @Published var messages: [ChatMessage] = []
-    @Published var partial = ""
+    let stream = ReplyStream()
+    var partial:String {
+        get { stream.text }
+        set { if newValue != stream.text { stream.text = newValue } }
+    }
     @Published var input = ""
     @Published var notice = ""
     @Published var pending: LocalCommand?
@@ -173,7 +190,7 @@ enum AssistantState: String, CaseIterable {
         if CommandRouter.route(profile.localInput(text)) == .local(.cancel) { input = ""; stopPressed(); return }
         guard !text.isEmpty, !busy, pending == nil else { return }
         guard text.count <= 8000 else { notice = "Please keep each message under 8,000 characters."; return }
-        quiet?.cancel(); resume?.cancel(); spoken = ""; voiceStart?.cancel(); preparing = false; voice.stop(); input = ""; notice = ""
+        quiet?.cancel(); resume?.cancel(); didSpeak = false; voiceStart?.cancel(); preparing = false; voice.stop(); input = ""; notice = ""
         if let reply = localReply(text) { append("user",text); answer(reply); return }
         let route = CommandRouter.route(profile.localInput(text))
         let cloud = route == .conversation && (online || localEndpoint) && UserDefaults.standard.bool(forKey:"freeAccess") && UserDefaults.standard.bool(forKey:"cloudConsent")

@@ -4,7 +4,7 @@
 
 Ask for the time, open a project or check your battery from a floating orb. FRIDAY runs these commands on your Mac without an account. Add a voice or connect a model when you want a conversation.
 
-**0.4.0-beta.2 · Review candidate** · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md)
+**0.4.0-beta.3 · Review candidate** · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md)
 
 <p><img src="docs/Panel.png" alt="Conversation with local command suggestions" width="39%"> <img src="docs/Focus.png" alt="Focus window with the particle orb" width="54%"></p>
 
@@ -67,11 +67,15 @@ Choose a directory and an alias under **General → Local actions**. A project i
 | OpenAI-compatible | Requires model and bearer token. Supports chat completions streamed over SSE. Custom servers receive only the current turn plus the personality instructions. |
 | [Ollama](https://docs.ollama.com/api/openai-compatibility) | Optional existing service at 127.0.0.1 port 11434. Select a model already installed locally. No key or automatic model installation. |
 
+## Optional local neural speech
+
+With uv and Python 3.12 available, run `Scripts/setup-voice.sh` once. This downloads the runtime dependencies and about 92 MB of model and voice data. Open `~/Library/Application Support/FridayVoice/StartVoice.command`, then use **Voice Studio → Pair local voice** and choose **FridayVoice.pub** from that directory. Only pair your own companion. Preview or stop speech there. The English model uses a British voice. The companion runs while the terminal is open. Control-C stops it. Reopen the command when needed. No login item is created. For Apple speech alone, leave Kokoro off.
+
 ## Voice and privacy
 
 <p><img src="docs/General.png" alt="Ambient modes and local actions" width="48%"> <img src="docs/Voice.png" alt="Voice Studio controls" width="48%"></p>
 
-Select and preview an installed voice in Voice Studio. Automatic selection prefers Irish English when available. Dictate with one click and finish with another. Review before sending. Voice session is explicit and can listen again after a reply. Automatic submission is off by default. Use General to adjust silence and timeout. Stop from the menu bar, or use Escape while FRIDAY has focus. No always-on wake word.
+Select and preview an installed voice in Voice Studio. Automatic selection prefers enhanced feminine Irish or British voices, then Irish English. Explicit Apple selections remain saved. Telugu text uses a Telugu voice when installed. Dictate with one click and finish with another. Review before sending. Voice session is explicit and can listen again after a reply. Automatic submission is off by default. Use General to adjust silence and timeout. Stop from the menu bar, or use Escape while FRIDAY has focus. No always-on wake word.
 
 Speech recognition prefers on-device English. The Apple remote fallback is opt-in. Under Privacy you can disable the mic or history, export selected messages, or delete local history. Credentials live in Keychain. No telemetry. Cloud chat includes personality and eligible context. See [data handling](PRIVACY.md).
 

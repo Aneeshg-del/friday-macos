@@ -1,3 +1,9 @@
+# 0.4.0-beta.3
+
+Metal renders active particles with a Canvas fallback. Idle motion uses a cached Core Animation layer. Streamed text updates separately. Spoken replies use a short lead or a conversational cue for visual material. Voice Studio adds optional local Kokoro playback, English or Telugu dictation preferences and Apple fallback. Personality adds adjustable dry wit, warmth and professionalism.
+
+Run `Scripts/workload.sh` on an unlocked Mac for synthetic streaming and speech. Compare `--canvas` and `--neural` with the local companion running. Panel times end at Core Animation flush. Display-link gaps measure main-thread scheduling. Only Metal reports drawable presentation timestamps. A zero timestamp means no recorded presentation. Estimated misses use a 60 Hz target. Voice timings from `Scripts/voice-bench.swift` cover host-side buffers and exclude system voice services.
+
 # 0.4.0-beta.2
 
 NVIDIA Lightning now uses direct answers with a configurable 4,096-token default budget. The provider consumes final messages and optional usage, separates reasoning and visible text, reports truncation distinctly, and retries eligible empty streams once only with confirmed free access. Context includes completed pairs plus the current question. See PRIVACY.md for diagnostic fields.

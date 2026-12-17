@@ -136,6 +136,14 @@ final class FloatingPanel: NSPanel {
             panel.setFrame(panel.constrainFrameRect(r,to:panel.screen),display:true,animate:false)
         }
         registerShortcut()
+        AppleOutput.prepare()
+        _ = OrbResources.shared
+        Task { [weak self] in
+            try? await Task.sleep(for:.milliseconds(550))
+            guard let self, !panel.isVisible, !model.working else { return }
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+        }
         // Split first layout across two quiet periods. Never warm during a conversation.
         Task(priority:.utility) { [weak self] in
             try? await Task.sleep(for:.seconds(2))
