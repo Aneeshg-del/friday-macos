@@ -130,7 +130,7 @@ struct Personality {
         } }
         return """
         You are \(assistant). \(defaults.string(forKey:"personalityStyle")?.nonempty ?? Self.style)
-        Match the user's English, Telugu, or natural code-switching, including Romanised Telugu. Lead with the answer in a short spoken sentence before formatting details.
+        Match the user's English, Telugu, or natural code-switching, including Romanised Telugu. Give a warm, confident and complete answer in one to three natural spoken sentences by default. Lead with substance. Explain at greater length when asked. Summarize technical content in prose before displaying code, tables or links.
         Warmth \(warmth)/10, professionalism \(professionalism)/10, sass \(sass)/10. Use understated British wit sparingly when invited. At zero sass use none. Never force jokes. Avoid sarcasm or teasing entirely during serious, sensitive or distressing conversations. Challenge risky choices respectfully and explain a safer alternative.
         \(advice) Preserve continuity. Avoid greeting again mid-conversation. Do not invent facts, actions, memories, system information or events. Be clear about uncertainty. You are the conversational part of a native Mac assistant. Its separate local router handles approved commands. You cannot run actions or claim they ran. For an introduction, describe that distinction naturally. Use only the supplied chat context. Never request secrets.
         """
@@ -196,7 +196,7 @@ struct OrbLayout {
     }
 }
 
-/// Display text stays intact. Speak at most one self-contained lead per turn.
+/// Compact cues for local visual results.
 enum SpokenReply {
     static func summary(_ text:String, final:Bool) -> String? {
         let prefix = String(text.prefix(512).drop(while: { $0.isWhitespace }))
@@ -224,4 +224,84 @@ enum SpokenReply {
 
 extension String {
     var hasTelugu: Bool { unicodeScalars.contains { (0x0C00...0x0C7F).contains($0.value) } }
+}
+
+/// Consume only stable sentence boundaries. Each prefix is advanced once,
+/// including skipped code. A final fragment is flushed when the turn ends.
+struct SpokenTurn {
+    private var consumed = ""
+    private var fence = false
+    private var emitted = false
+    private var opening = ""
+    private static let boundary = try! NSRegularExpression(pattern:#"[.!?।]+[”’"]?(?=\s)|\n"#)
+    mutating func take(_ text:String,final:Bool) -> [String] {
+        guard text.hasPrefix(consumed) else { return [] }
+        if text.hasPrefix("Try system info •") || text.hasPrefix("Asked your default browser to open ") {
+            guard final,!emitted else { return [] }
+            emitted = true
+            return SpokenReply.summary(text,final:true).map { [$0] } ?? []
+        }
+        let tail = String(text.dropFirst(consumed.count))
+        var end = tail.startIndex, parts:[String] = []
+        for m in Self.boundary.matches(in:tail,range:NSRange(tail.startIndex...,in:tail)) {
+            guard let match = Range(m.range,in:tail) else { continue }
+            let candidate = String(tail[end..<match.upperBound])
+            if candidate.range(of:#"(?i)\b(mr|mrs|ms|dr|prof|e\.g|i\.e|vs|[a-z])\.$"#,options:.regularExpression) != nil { continue }
+            if candidate.trimmingCharacters(in:.whitespaces).range(of:#"^\d+\.$"#,options:.regularExpression) != nil { continue }
+            parts.append(candidate)
+            end = match.upperBound
+        }
+        if final { parts.append(String(tail[end...])); end = tail.endIndex }
+        consumed += tail[..<end]
+        var result:[String] = []
+        for part in parts {
+            var line = part.trimmingCharacters(in:.whitespacesAndNewlines)
+            let fences = line.components(separatedBy:"```").count-1 + line.components(separatedBy:"~~~").count-1
+            if fences > 0 { if fences % 2 == 1 { fence.toggle() }; continue }
+            guard !fence, !line.isEmpty, !line.contains("|"), !line.contains("•"),
+                  !line.hasPrefix("#"), !line.hasPrefix("    "),
+                  line.range(of:#"(?i)^(?:\$|sudo |git |npm |brew |curl |python\d? |swift |rm |mkdir |echo |open |cd |ls |pip |[0-9]+[.)]\s+(?:open|run|type|press)\b)"#,options:.regularExpression) == nil else { continue }
+            func replace(_ pattern:String,_ replacement:String = "") {
+                line = line.replacingOccurrences(of:pattern,with:replacement,options:.regularExpression)
+            }
+            replace(#"^(?:[-+*>]|\d+[.)])\s+"#)
+            if line.range(of:#"(?i)^(?:open|run|type|press)\s"#,options:.regularExpression) != nil, part.hasPrefix("- ") { continue }
+            replace(#"!?(?:\[([^\]]+)\])\([^)]*\)"#,"$1")
+            replace(#"`[^`]*`"#)
+            replace(#"(?i)(?:https?://|www\.)\S+|\b[\w.-]+\.[a-z]{2,}\b\S*"#)
+            replace(#"[\*_~]"#)
+            replace(#"[ \t]{2,}"#," ")
+            line = line.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !line.isEmpty, line.rangeOfCharacter(from:.alphanumerics) != nil,
+                  line.range(of:#"[`{}<>\\/=\[\]]|^[-+]\s|^(?:git|npm|sudo|curl|brew)\s"#,options:.regularExpression) == nil else { continue }
+            if !emitted, opening.isEmpty, line.range(of:#"(?i)^(fair point|sure|absolutely|of course|certainly|good question|right|yes|okay|got it)(, sir)?[.!,:]?$"#,options:.regularExpression) != nil {
+                opening = line
+                continue
+            }
+            if !opening.isEmpty { line = opening+" "+line; opening = "" }
+            result.append(line)
+            emitted = true
+        }
+        if final && !emitted && !text.isEmpty {
+            emitted = true
+            result.append(!opening.isEmpty && opening == text.trimmingCharacters(in:.whitespacesAndNewlines) ? opening :
+                          text.hasTelugu ? "వివరాలు చాట్‌లో ఉన్నాయి." : "I’ve put the details in chat.")
+        }
+        return result
+    }
+}
+
+enum ConversationTiming {
+    static func pause(_ text:String,base:Double) -> Double {
+        let base = min(3,max(0.8,base))
+        if let c = text.last, ".!?।".contains(c) { return max(0.65,base*0.6) }
+        if text.range(of:#"(?i)(,|\b(?:and|but|because|or|then|so|um|uh|inka|mari)|ఇంకా|కానీ)$"#,options:.regularExpression) != nil {
+            return min(4,base*1.55)
+        }
+        return text.split(separator:" ").count > 6 ? base*0.85 : base
+    }
+    static func ending(_ text:String)->Bool {
+        let t = text.lowercased().trimmingCharacters(in:.whitespacesAndNewlines.union(.punctuationCharacters))
+        return ["stop","cancel","stop listening","end session","end voice session","stop session","end conversation","goodbye","bye friday","చాలు","ఆపు","వినడం ఆపు","aapu","chalu"].contains(t)
+    }
 }

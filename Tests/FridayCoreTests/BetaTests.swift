@@ -65,3 +65,27 @@ final class FluidityTests:XCTestCase {
         }
     }
 }
+
+final class AuroraTests:XCTestCase {
+    func testStreamKeepsSubstance() {
+        var turn = SpokenTurn()
+        XCTAssertEqual(turn.take("Fair point. ",final:false),[])
+        let t = "Fair point. The cost is 3.14 dollars. "
+        XCTAssertEqual(turn.take(t,final:false),["Fair point. The cost is 3.14 dollars."])
+        XCTAssertEqual(turn.take(t+"It may",final:false),[])
+        let full = t+"It may change. మరి రేపు చూద్దాం!"
+        XCTAssertEqual(turn.take(full,final:true),["It may change.","మరి రేపు చూద్దాం!"])
+        XCTAssertEqual(turn.take(full,final:true),[])
+    }
+    func testFormatting() {
+        var t = SpokenTurn()
+        let text = "**Ready** now.\n```swift\nprint(42)\n```\n|a|b|\nUse [the guide](https://example.com).\n- A second benefit is speed."
+        XCTAssertEqual(t.take(text,final:true),["Ready now.","Use the guide.","A second benefit is speed."])
+    }
+    func testPauseAndStop() {
+        XCTAssertTrue(ConversationTiming.ending("Stop listening!"))
+        XCTAssertTrue(ConversationTiming.ending("చాలు"))
+        XCTAssertFalse(ConversationTiming.ending("Can you stop the music?"))
+        XCTAssertLessThan(ConversationTiming.pause("Ready.",base:1),ConversationTiming.pause("Ready and",base:1))
+    }
+}

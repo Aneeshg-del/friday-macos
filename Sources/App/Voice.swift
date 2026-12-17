@@ -18,6 +18,8 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
     private var neural:Task<Void,Never>?
     private let playback = NeuralPlayback()
     private(set) var usedNeural = false
+    var localOnly = false
+    private var unavailableUntil = Date.distantPast
     private var last:ObjectIdentifier?
     // Immutable system voice descriptors. Enumerating the catalog can stall the
     // main thread on the first spoken token, so populate it at launch.
@@ -65,6 +67,40 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
             if !replacement.isEmpty { spoken = spoken.replacingOccurrences(of:"\\b"+NSRegularExpression.escapedPattern(for:word)+"\\b",with:NSRegularExpression.escapedTemplate(for:replacement),options:.regularExpression) }
         }
         usedNeural = false
+        let phrase = spoken
+        if !localOnly, !spoken.hasTelugu, d.bool(forKey:"elConsent"), d.bool(forKey:"elFree"),
+           Date() >= unavailableUntil {
+            neural = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let options = try ElevenOptions()
+                    let ms = try await ElevenService.shared.speak(phrase,options:options,
+                        volume:Float(d.object(forKey:"volume") as? Double ?? 1)) { [weak self] level in
+                            if !Task.isCancelled { self?.pulse?(level) }
+                        }
+                    guard !Task.isCancelled else { return }
+                    d.set("ElevenLabs · first playback \(ms) ms",forKey:"elStatus")
+                    neural = nil
+                    finished?()
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let issue = error as? SpeechIssue ?? .network
+                    neural = nil
+                    unavailableUntil = Date().addingTimeInterval(20)
+                    if issue == .interrupted {
+                        d.set(issue.rawValue,forKey:"elStatus")
+                        finished?()
+                    } else {
+                        d.set(issue.rawValue+" Using local speech.",forKey:"elStatus")
+                        local(phrase)
+                    }
+                }
+            }
+        } else { local(phrase) }
+    }
+    func retryCloud() { unavailableUntil = .distantPast }
+    private func local(_ spoken:String) {
+        let d = UserDefaults.standard
         if !spoken.hasTelugu, d.bool(forKey:"kokoro"), let peer = d.data(forKey:"speechPeer") {
             let pace = (d.object(forKey:"speed") as? Double ?? 0.48) / 0.49
             neural = Task { [weak self] in
@@ -116,7 +152,8 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
 }
 @MainActor final class VoiceController: NSObject {
     private var output: any SpeechOutput
-    var playing:Bool { output.playing }
+    private var waiting:[String] = []
+    var playing:Bool { output.playing || !waiting.isEmpty }
     var onEnd:(()->Void)?
     var onTimeout:(()->Void)?
     var onFinal:(()->Void)?
@@ -131,7 +168,12 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         self.access = access
         self.output = output
         super.init()
-        output.finished = { [weak self] in self?.onLevel?(0); self?.onEnd?() }
+        output.finished = { [weak self] in
+            guard let self else { return }
+            onLevel?(0)
+            if !waiting.isEmpty { self.output.speak(waiting.removeFirst()) }
+            else { onEnd?() }
+        }
         output.pulse = { [weak self] v in self?.onLevel?(v) }
         NotificationCenter.default.addObserver(self,selector:#selector(deviceChanged),name:.AVAudioEngineConfigurationChange,object:engine)
     }
@@ -177,9 +219,15 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         }
         return permissionSummary + ". To change a denial, open System Settings → Privacy & Security."
     }
+    #if SESSION_CHECK
+    var syntheticCapture = false
+    #endif
     func start() async {
         guard !Task.isCancelled else { return }
         stop()
+        #if SESSION_CHECK
+        if syntheticCapture { onState?(.listening); return }
+        #endif
         let sessionID = recognitionID
         let auth = await access.speech()
         guard !Task.isCancelled, recognitionID == sessionID else { return }
@@ -216,9 +264,20 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         }
         do {
             engine.prepare(); try engine.start(); onState?(.listening)
-            let limit = captureLimit
-            timeout = Task { [weak self] in try? await Task.sleep(for: .seconds(limit)); guard !Task.isCancelled, self?.recognitionID == sessionID else { return }; self?.stopListening(); self?.onState?(.idle); self?.onTimeout?() }
+            refreshTimeout()
         } catch { stopListening(); onError?("Microphone could not start. Check the selected input device.") }
+    }
+    func refreshTimeout() {
+        guard request != nil else { return }
+        timeout?.cancel()
+        let id = recognitionID, limit = captureLimit
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(limit))
+            guard !Task.isCancelled, let self, recognitionID == id else { return }
+            stopListening()
+            onState?(.idle)
+            onTimeout?()
+        }
     }
     // Audio engine taps run on a real-time thread, outside MainActor.
     nonisolated private func tap(_ request:SFSpeechAudioBufferRecognitionRequest,_ sessionID:UUID) -> AVAudioNodeTapBlock {
@@ -245,7 +304,14 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         onState?(.speaking)
         output.speak(text)
     }
-    func stop() { stopListening(); output.cancel(); onState?(.idle) }
+    func enqueue(_ text:String) {
+        if playing { waiting.append(text) } else { speak(text) }
+    }
+    func testVoice() {
+        (output as? AppleOutput)?.retryCloud()
+        speak(ElevenOptions.sample)
+    }
+    func stop() { waiting.removeAll(); stopListening(); output.cancel(); onState?(.idle) }
 }
 
 import CryptoKit
@@ -307,6 +373,233 @@ private actor NeuralPlayback {
             sound.updateMeters()
             await pulse(max(0,min(1,Double(sound.averagePower(forChannel:0)+48)/48)))
             try await Task.sleep(for:.milliseconds(55))
+        }
+    }
+}
+
+// HTTPS is restricted to ElevenLabs. No provider URLs, prompts, keys or response
+// bodies are included in diagnostics. Costs are reserved before posting audio.
+enum SpeechIssue:String, Error {
+    case disabled = "Cloud speech is off."
+    case key = "Save an ElevenLabs key in Voice Studio."
+    case access = "Check the API key and its user, voice, model and speech permissions."
+    case invalidKey = "ElevenLabs rejected the API key."
+    case userRead = "Cannot verify free access. Enable User read permission on the ElevenLabs key."
+    case voiceRead = "Cannot check voice. Enable Voices read permission and verify voice access."
+    case modelsRead = "Cannot check model. Enable Models read permission."
+    case synthesis = "Speech blocked. Check Text to Speech access and free API eligibility."
+    case blocked = "ElevenLabs restricted this account. Check free-tier eligibility."
+    case tier = "A free account with overages disabled could not be verified."
+    case voice = "Voice unavailable for this account. Check the voice ID."
+    case model = "Selected model unavailable for speech."
+    case quota = "Speech limit reached. Check the daily cap and free credits."
+    case network = "ElevenLabs unavailable."
+    case interrupted = "Audio stream interrupted. See the complete answer in chat."
+}
+
+struct ElevenOptions:Sendable {
+    static let flash = "eleven_flash_v2_5", multi = "eleven_multilingual_v2"
+    static let sample = "Good morning. I'm Friday. What shall we work on today?"
+    let id:String, model:String
+    let settings:[String:Double]
+    init(_ d:UserDefaults = .standard, model override:String? = nil) throws {
+        guard d.bool(forKey:"elConsent"), d.bool(forKey:"elFree") else { throw SpeechIssue.disabled }
+        id = d.string(forKey:"elVoice") ?? ""
+        guard id.range(of:"^[A-Za-z0-9_-]{1,80}$",options:.regularExpression) != nil else { throw SpeechIssue.voice }
+        model = override ?? d.string(forKey:"elModel") ?? Self.flash
+        guard [Self.flash,Self.multi].contains(model) else { throw SpeechIssue.model }
+        func value(_ key:String,_ base:Double)->Double { d.object(forKey:key) as? Double ?? base }
+        settings = d.bool(forKey:"elCustom") ? [
+            "stability":value("elStability",0.5),"similarity_boost":value("elSimilarity",0.75),
+            "style":value("elStyle",0),"speed":value("elSpeed",1)] : [:]
+    }
+    func payload(_ text:String,style:Bool) throws -> Data {
+        var body:[String:Any] = ["text":text,"model_id":model]
+        if !settings.isEmpty {
+            var controls = settings
+            if !style { controls.removeValue(forKey:"style") }
+            body["voice_settings"] = controls
+        }
+        return try JSONSerialization.data(withJSONObject:body)
+    }
+}
+
+actor ElevenService {
+    static let shared = ElevenService()
+    private final class NoRedirect:NSObject,URLSessionTaskDelegate {
+        func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
+                        newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void) {
+            completionHandler(nil)
+        }
+    }
+    private let client:URLSession
+    init(configuration:URLSessionConfiguration = .ephemeral) {
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForRequest = 9
+        configuration.timeoutIntervalForResource = 45
+        client = URLSession(configuration:configuration,delegate:NoRedirect(),delegateQueue:nil)
+    }
+    private struct Plan:Decodable {
+        let tier:String, status:String, character_count:Int, character_limit:Int
+        let can_extend_character_limit:Bool, allowed_to_extend_character_limit:Bool
+        let max_credit_limit_extension:Int?
+        func check(_ amount:Int) throws {
+            guard tier == "free", ["free","active"].contains(status), !can_extend_character_limit,
+                  !allowed_to_extend_character_limit, (max_credit_limit_extension ?? 0) == 0 else { throw SpeechIssue.tier }
+            guard character_count >= 0, character_limit >= character_count,
+                  amount <= character_limit-character_count else { throw SpeechIssue.quota }
+        }
+    }
+    private struct Voice:Decodable { let voice_id:String; let available_for_tiers:[String]? }
+    private struct Model:Decodable { let model_id:String; let can_do_text_to_speech:Bool?; let can_use_style:Bool? }
+    private var validated:(id:String,model:String,hash:SHA256.Digest,style:Bool,until:Date)?
+    private func check(_ response:URLResponse) throws {
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: break
+        case 401,403: throw SpeechIssue.synthesis
+        case 402,429: throw SpeechIssue.quota
+        case 404: throw SpeechIssue.voice
+        default: throw SpeechIssue.network
+        }
+    }
+    private func request(_ path:String,_ key:String) throws -> URLRequest {
+        try Task.checkCancellation()
+        guard !key.isEmpty else { throw SpeechIssue.key }
+        var r = URLRequest(url:URL(string:"https://api.elevenlabs.io/v1/"+path)!)
+        r.setValue(key,forHTTPHeaderField:"xi-api-key")
+        return r
+    }
+    private func read<T:Decodable>(_ path:String,_ key:String) async throws -> T {
+        let (data,response) = try await client.data(for:request(path,key))
+        if let status = (response as? HTTPURLResponse)?.statusCode, [401,403].contains(status) {
+            let body = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
+            let detail = body?["detail"] as? [String:Any]
+            switch detail?["status"] as? String {
+            case "invalid_api_key","invalid_authorization_header": throw SpeechIssue.invalidKey
+            case "quota_exceeded": throw SpeechIssue.quota
+            case "detected_unusual_activity","free_tier_disabled": throw SpeechIssue.blocked
+            default: throw path == "user/subscription" ? SpeechIssue.userRead : path == "models" ? SpeechIssue.modelsRead : SpeechIssue.voiceRead
+            }
+        }
+        try check(response)
+        return try JSONDecoder().decode(T.self,from:data)
+    }
+    private func capability(_ options:ElevenOptions,_ key:String) async throws -> Bool {
+        let hash = SHA256.hash(data:Data(key.utf8))
+        if let v = validated, v.id == options.id, v.model == options.model, v.hash == hash, v.until > Date() { return v.style }
+        async let modelList:[Model] = read("models",key)
+        let voice:Voice = try await read("voices/"+options.id,key)
+        let tiers = voice.available_for_tiers ?? []
+        guard voice.voice_id == options.id, tiers.isEmpty || tiers.contains("free") else { throw SpeechIssue.voice }
+        let models = try await modelList
+        guard let entry = models.first(where:{$0.model_id == options.model}), entry.can_do_text_to_speech == true else { throw SpeechIssue.model }
+        let style = entry.can_use_style == true
+        validated = (options.id,options.model,hash,style,Date().addingTimeInterval(120))
+        return style
+    }
+    static func today() -> Int { Int(Date().timeIntervalSince1970/86400) }
+    static func used(_ d:UserDefaults) -> Int { d.integer(forKey:"elDay") == today() ? max(0,d.integer(forKey:"elUsed")) : 0 }
+    static func allowed(_ d:UserDefaults,_ amount:Int) throws {
+        guard d.bool(forKey:"elConsent"), d.bool(forKey:"elFree") else { throw SpeechIssue.disabled }
+        let cap = min(10000,d.object(forKey:"elLimit") as? Int ?? 1000)
+        guard amount > 0, cap >= amount, used(d) <= cap-amount else { throw SpeechIssue.quota }
+    }
+    func speak(_ text:String,options:ElevenOptions,volume:Float,
+               pulse:@MainActor @Sendable (Double)->Void) async throws -> Int {
+        try Self.allowed(.standard,text.unicodeScalars.count)
+        guard let key = try? KeychainStore.read(account:"ElevenLabs.TTS"), !key.isEmpty else { throw SpeechIssue.key }
+        return try await stream(text,options:options,key:key,volume:volume,pulse:pulse)
+    }
+    func stream(_ text:String,options:ElevenOptions,key:String,volume:Float,
+                pulse:@MainActor @Sendable (Double)->Void) async throws -> Int {
+        let d = UserDefaults.standard
+        let cost = text.unicodeScalars.count
+        try Self.allowed(d,cost)
+        let start = ContinuousClock.now
+        async let capability = capability(options,key)
+        let plan:Plan = try await read("user/subscription",key)
+        try plan.check(cost)
+        let style = try await capability
+        var r = try request("text-to-speech/"+options.id+"/stream?output_format=pcm_24000",key)
+        r.httpMethod = "POST"
+        r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        r.httpBody = try options.payload(text,style:style)
+        try Self.allowed(d,cost)
+        let total = Self.used(d)+cost
+        d.set(total,forKey:"elUsed")
+        d.set(Self.today(),forKey:"elDay")
+        let (bytes,response) = try await client.bytes(for:r)
+        try check(response)
+        guard !((response.mimeType ?? "").contains("json")) else { throw SpeechIssue.network }
+        return try await Self.play(bytes,volume:volume,start:start,pulse:pulse)
+    }
+    // 24 kHz, signed little-endian mono PCM. Decode and enqueue ~100 ms at a
+    // time, without waiting for the response or writing an audio file.
+    private nonisolated static func play(_ bytes:URLSession.AsyncBytes,volume:Float,start:ContinuousClock.Instant,
+                                         pulse:@MainActor @Sendable (Double)->Void) async throws -> Int {
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+        let format = AVAudioFormat(standardFormatWithSampleRate:24000,channels:1)!
+        engine.attach(player)
+        engine.connect(player,to:engine.mainMixerNode,format:format)
+        player.volume = volume
+        var first:Int?
+        var chunk = [UInt8]()
+        let (finished,continuation) = AsyncStream<Int>.makeStream()
+        defer { player.stop(); engine.stop(); continuation.finish() }
+        var queued = 0
+        func enqueue() throws -> Double {
+            try Task.checkCancellation()
+            let count = chunk.count/2
+            guard count > 0, let pcm = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(count)),
+                  let channel = pcm.floatChannelData?[0] else { throw SpeechIssue.network }
+            pcm.frameLength = AVAudioFrameCount(count)
+            var peak:Float = 0
+            for i in 0..<count {
+                let sample = Float(Int16(bitPattern:UInt16(chunk[2*i]) | UInt16(chunk[2*i+1]) << 8))/32768
+                channel[i] = sample
+                peak = max(peak,abs(sample))
+            }
+            chunk.removeAll(keepingCapacity:true)
+            if first == nil { try engine.start() }
+            queued += 1
+            let index = queued
+            player.scheduleBuffer(pcm,completionCallbackType:.dataPlayedBack) { @Sendable _ in continuation.yield(index) }
+            if first == nil {
+                player.play()
+                let elapsed = start.duration(to:.now).components
+                first = Int(elapsed.seconds)*1000+Int(elapsed.attoseconds/1_000_000_000_000_000)
+            }
+            return Double(peak)
+        }
+        do {
+            for try await byte in bytes {
+                chunk.append(byte)
+                if chunk.count == 4800 {
+                    guard queued < 1800 else { throw SpeechIssue.network }
+                    let level = try enqueue()
+                    await pulse(level)
+                }
+            }
+            if !chunk.isEmpty { _ = try enqueue() }
+            guard let first else { throw SpeechIssue.network }
+            let deadline = Task { [queued, continuation] in
+                do { try await Task.sleep(for:.seconds(Double(queued)/10 + 3)) }
+                catch { return }
+                continuation.finish()
+            }
+            defer { deadline.cancel() }
+            var drained = false
+            for await n in finished {
+                if n == queued { drained = true; break }
+            }
+            guard drained else { throw SpeechIssue.interrupted }
+            try Task.checkCancellation()
+            return first
+        } catch {
+            if first != nil { throw SpeechIssue.interrupted }
+            throw error
         }
     }
 }

@@ -137,6 +137,7 @@ struct ConversationView: View {
     @ObservedObject var model: AssistantModel
     let settings: () -> Void
     let hide: () -> Void
+    @AppStorage("autoSubmit") private var automatic = true
     @FocusState private var inputFocused: Bool
     private var volumePrompt: String { if case .shortcut(let name) = model.pending { return "Run “"+name+"”? It can change files or contact others." }; if case .mute(let on) = model.pending { return on ? "Mute the Mac?" : "Unmute the Mac?" }; if case .volume(let percent) = model.pending { return "Set output volume to \(percent)%?" }; return "Confirm action?" }
     var body: some View {
@@ -154,7 +155,7 @@ struct ConversationView: View {
                     MeterOrb(meter:model.meter,state:model.state,active:model.visible).frame(width:54,height:54)
                     Text(model.preparing ? "Preparing microphone…" : model.state.rawValue).foregroundStyle(model.state == .listening ? Color.orange : model.state.tint)
                     Spacer()
-                    Button(model.session ? "End session" : "Voice session") { if model.session { model.stopPressed() } else { model.beginSession() } }.buttonStyle(.plain).foregroundStyle(.cyan)
+                    Button(model.session ? "End session" : automatic ? "Hands-free" : "Dictate & review") { if model.session { model.stopPressed() } else { model.beginSession(automatic:automatic) } }.buttonStyle(.plain).foregroundStyle(.cyan)
                 }.padding(.horizontal,18)
                 Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 20)
                 ScrollViewReader { proxy in
@@ -244,7 +245,7 @@ struct FridaySettings: View {
     @AppStorage("orbSimple") var simple = false
     @AppStorage("orbSize") var diameter = 72.0
     @AppStorage("dim") var dim = true
-    @AppStorage("autoSubmit") var automatic = false
+    @AppStorage("autoSubmit") var automatic = true
     @AppStorage("sessionSeconds") var seconds = 20
     @AppStorage("freeAccess") var free = false
     @AppStorage("speed") var speed = 0.48
@@ -347,6 +348,7 @@ struct FridaySettings: View {
     @AppStorage("recognitionLocale") var recognitionLocale = "en-US"
     var voices:some View {
         Group {
+            ElevenSettings(model:model)
             Section("Voice Studio") {
                 Picker("Dictation",selection:$recognitionLocale) {
                     Text("English").tag("en-US")
@@ -410,8 +412,9 @@ struct FridaySettings: View {
         }
         LocalSetup()
         Section("Conversation") {
-            Button("Start voice session") { model.presentChat?(); model.beginSession() }
-            Toggle("Automatically send after a pause in a session",isOn:$automatic)
+            Button(automatic ? "Start hands-free conversation" : "Dictate and review") { model.presentChat?(); model.beginSession(automatic:automatic) }
+            Text("Hands-free sends each turn after a pause. Say “stop listening” to end. Click the orb during a reply to interrupt and listen again. The mic button is for manual review.").font(.caption)
+            Toggle("Hands-free for the panel session button",isOn:$automatic)
             Slider(value:$speechPause,in:0.8...3,step:0.05) { Text("Speech pause · \(speechPause,specifier:"%.2f") s") }
             Stepper("Inactivity · \(seconds) seconds",value:$seconds,in:10...30,step:5)
                 Toggle("Launch at login", isOn: $launchAtLogin).onChange(of: launchAtLogin) { _, enabled in
@@ -494,7 +497,7 @@ struct FridaySettings: View {
                         model.stopPressed(); test?.cancel(); test=nil; key=""
                         let d = UserDefaults.standard
                         if let id = Bundle.main.bundleIdentifier {
-                            for k in (d.persistentDomain(forName:id) ?? [:]).keys where !k.hasPrefix("NS") && !["welcomeDone","noHistory","disableMic","compatibleBase"].contains(k) { d.removeObject(forKey:k) }
+                            for k in (d.persistentDomain(forName:id) ?? [:]).keys where !k.hasPrefix("NS") && !["welcomeDone","noHistory","disableMic","compatibleBase","elDay","elUsed"].contains(k) { d.removeObject(forKey:k) }
                         }
                         model.muted = false; model.connection = "Not tested"; loadModel()
                         status = "Preferences reset. History, microphone blocks, compatible server address and Keychain retained."
@@ -1002,5 +1005,81 @@ final class OrbGPUView:MTKView {
         #endif
         buffer.present(drawable)
         buffer.commit()
+    }
+}
+
+private struct ElevenSettings:View {
+    let model:AssistantModel
+    @AppStorage("elStatus") var result = ""
+    @AppStorage("elUsed") var used = 0
+    @AppStorage("elDay") var day = 0
+    @AppStorage("elVoice") var voice = ""
+    @AppStorage("elModel") var engine = "eleven_flash_v2_5"
+    @AppStorage("elConsent") var consent = false
+    @AppStorage("elFree") var free = false
+    @AppStorage("elLimit") var limit = 1000
+    @AppStorage("elCustom") var custom = false
+    @AppStorage("elStability") var stability = 0.5
+    @AppStorage("elSimilarity") var similarity = 0.75
+    @AppStorage("elSpeed") var rate = 1.0
+    @AppStorage("elStyle") var style = 0.0
+    @State private var secret = ""
+    @State private var status = ""
+    var body:some View {
+        Section("ElevenLabs · optional cloud speech") {
+            Text("When enabled, spoken reply text goes to ElevenLabs. No microphone audio or chat history is attached. Local voices take over if unavailable.").font(.caption)
+            HStack {
+                SecureField("ElevenLabs API key",text:$secret)
+                Button("Save key") {
+                    let value = secret.trimmingCharacters(in:.whitespacesAndNewlines)
+                    secret = ""
+                    guard !value.isEmpty else { return }
+                    model.interrupt()
+                    Task {
+                        do {
+                            try await Task.detached { try KeychainStore.save(value,account:"ElevenLabs.TTS") }.value
+                            status = "Key saved in Keychain"
+                        } catch { status = "Could not save key. Check Keychain access." }
+                    }
+                }.disabled(secret.isEmpty)
+                Button("Remove") {
+                    model.interrupt(); consent = false; free = false; secret = ""
+                    do { try KeychainStore.save("",account:"ElevenLabs.TTS"); status = "Key removed" }
+                    catch { status = "Keychain unavailable" }
+                }
+            }
+            Text(status).font(.caption).foregroundStyle(.secondary)
+            TextField("Voice ID",text:$voice)
+                .onChange(of:voice) { _,_ in model.interrupt(); result = "" }
+            Picker("Model",selection:$engine) {
+                Text("Flash v2.5 · fast").tag("eleven_flash_v2_5")
+                Text("Multilingual v2 · expressive").tag("eleven_multilingual_v2")
+            }
+            .onChange(of:engine) { _,_ in model.interrupt(); result = "" }
+            Toggle("I confirm free access with no paid overages",isOn:$free)
+                .onChange(of:free) { _,ok in if !ok { consent = false; model.interrupt() } }
+            Toggle("Enable ElevenLabs cloud speech",isOn:$consent)
+                .disabled(!free || voice.isEmpty)
+                .onChange(of:consent) { _,ok in if !ok { model.interrupt() } }
+            Stepper("Local daily limit · \(limit) characters",value:$limit,in:0...10000,step:100)
+            Text("Estimated today · \(day == ElevenService.today() ? used:0) / \(limit) characters, UTC. Failed requests may count. Test Voice uses up to \(ElevenOptions.sample.count) characters.").font(.caption)
+            HStack {
+                Button("Test Voice") {
+                    model.interrupt()
+                    result = "Checking free access and voice…"
+                    model.voice.testVoice()
+                }.disabled(!free || !consent || model.muted || voice.isEmpty)
+                Button("Stop") { model.interrupt(); result = "" }
+                Text(result).font(.caption)
+            }
+            Toggle("Adjust voice settings",isOn:$custom)
+            if custom {
+                Slider(value:$stability,in:0...1) { Text("Stability") }
+                Slider(value:$similarity,in:0...1) { Text("Similarity") }
+                Slider(value:$rate,in:0.7...1.2) { Text("Speed") }
+                Slider(value:$style,in:0...1) { Text("Style if supported") }
+            } else { Text("Using the voice’s provider defaults.").font(.caption) }
+        }.task { status = await Task.detached { KeychainStore.presence(account:"ElevenLabs.TTS") }.value }
+        .onDisappear { secret = "" }
     }
 }

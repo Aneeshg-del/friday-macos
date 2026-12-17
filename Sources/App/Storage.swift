@@ -9,7 +9,10 @@ struct KeychainStore {
     }
     static func read(_ provider: ProviderKind) throws -> String {
         if provider == .ollama { return "" }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(provider), kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        return try read(account:account(provider))
+    }
+    static func read(account:String) throws -> String {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var value: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &value)
         if status == errSecItemNotFound { return "" }
@@ -17,7 +20,10 @@ struct KeychainStore {
         return string
     }
     static func save(_ key: String, provider: ProviderKind) throws {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(provider)]
+        try save(key,account:account(provider))
+    }
+    static func save(_ key:String, account:String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
         if key.isEmpty {
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw StoreError.keychain(status) }
@@ -80,7 +86,10 @@ actor HistoryStore {
 
 extension KeychainStore {
     static func presence(_ provider:ProviderKind) -> String {
-        let q:[String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:account(provider),kSecReturnAttributes as String:true,kSecMatchLimit as String:kSecMatchLimitOne]
+        presence(account:account(provider))
+    }
+    static func presence(account:String) -> String {
+        let q:[String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:account,kSecReturnAttributes as String:true,kSecMatchLimit as String:kSecMatchLimitOne]
         let code = SecItemCopyMatching(q as CFDictionary,nil)
         return code == errSecSuccess ? "Key saved" : code == errSecItemNotFound ? "No key saved" : "Keychain unavailable"
     }

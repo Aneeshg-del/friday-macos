@@ -92,6 +92,45 @@ import Speech
         interrupted.interrupt()
         try await Task.sleep(for:.milliseconds(150))
         precondition(!interrupted.working && interrupted.state == .idle && interrupted.notice.isEmpty)
+        #if SESSION_CHECK
+        let loopOutput = TestOutput()
+        let loopVoice = VoiceController(output:loopOutput)
+        loopVoice.syntheticCapture = true
+        let loop = AssistantModel(preview:true,voice:loopVoice)
+        loop.beginSession()
+        try await Task.sleep(for:.milliseconds(70))
+        for n in 1...4 {
+            precondition(loop.session && loop.state == .listening && !loopOutput.playing)
+            loopVoice.onTranscript?("calculate 3 + "+String(n))
+            if n == 1 { try await Task.sleep(for:.milliseconds(1500)) }
+            else { loopVoice.onFinal?() }
+            try await Task.sleep(for:.milliseconds(80))
+            precondition(loopOutput.spoken == String(3+n) && loopOutput.playing)
+            loopOutput.playing = false
+            loopOutput.finished?()
+            try await Task.sleep(for:.milliseconds(660))
+        }
+        precondition(loop.session && loop.state == .listening)
+        loopVoice.onTranscript?("Friday, stop listening.")
+        loopVoice.onFinal?()
+        precondition(!loop.session && loop.messages.count == 8)
+        loop.beginSession(automatic:false)
+        try await Task.sleep(for:.milliseconds(40))
+        loopVoice.onTranscript?("calculate 2 + 2")
+        loopVoice.onFinal?()
+        precondition(!loop.session && loop.input == "calculate 2 + 2" && loop.messages.count == 8)
+        loopVoice.enqueue("First.")
+        loopVoice.enqueue("Second.")
+        loopVoice.enqueue("Third.")
+        precondition(loopOutput.spoken == "First.")
+        loopOutput.playing = false
+        loopOutput.finished?()
+        precondition(loopOutput.spoken == "Second.")
+        loop.interrupt()
+        loopOutput.finished?()
+        precondition(!loopVoice.playing && loopOutput.spoken == "Second.")
+        print("Passed four consecutive hands-free turns, adaptive submit, spoken stop, review and queue interruption")
+        #endif
         print("Passed background authorization, speech and microphone denials, missing input and cancelled startup")
         print("Passed isolated SQLite deletion, offline calculation, simulated denial and simulated session timeout, transcript review, local status, interruption, device error, spoken address and spacing")
     }

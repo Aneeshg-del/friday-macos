@@ -71,6 +71,7 @@ final class FloatingPanel: NSPanel {
     private var cachedFocus:NSWindow?
     private var welcome:NSWindow?
     private var settingsWindow: NSWindow?
+    private var micSubscription:AnyCancellable?
     private var expansionSubscription: AnyCancellable?
     private var hotKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
@@ -103,11 +104,14 @@ final class FloatingPanel: NSPanel {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "FRIDAY")
+        micSubscription = model.$state.map { $0 == .listening }.removeDuplicates().sink { [weak self] live in
+            self?.statusItem.button?.image = NSImage(systemSymbolName:live ? "mic.fill" : "sparkle",accessibilityDescription:live ? "FRIDAY listening" : "FRIDAY")
+        }
         let menu = NSMenu()
         menu.addItem(withTitle: "Show / Hide FRIDAY  ⌃⌥Space", action: #selector(togglePanel), keyEquivalent: "")
         menu.addItem(withTitle:"Ambient orb",action:#selector(showOrb),keyEquivalent:"o")
         menu.addItem(withTitle:"Open conversation",action:#selector(openChat),keyEquivalent:"")
-        menu.addItem(withTitle:"Start voice session",action:#selector(startSession),keyEquivalent:"")
+        menu.addItem(withTitle:"Start hands-free conversation",action:#selector(startSession),keyEquivalent:"")
         menu.addItem(withTitle:"Stop interaction",action:#selector(endSession),keyEquivalent:"")
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         menu.addItem(withTitle:"Focus window",action:#selector(focusWindow),keyEquivalent:"")
@@ -159,6 +163,13 @@ final class FloatingPanel: NSPanel {
             return
         }
         if CommandLine.arguments.contains("--chat") || CommandLine.arguments.contains("--smoke-test") { showPanel() } else { showOrb() }
+        if CommandLine.arguments.contains("--voice-studio") {
+            if defaults.object(forKey:"elVoice") == nil, let initial = ProcessInfo.processInfo.environment["FRIDAY_INITIAL_VOICE"] {
+                defaults.set(initial,forKey:"elVoice")
+            }
+            prepareSettings(section:"Voice Studio")
+            showSettings()
+        }
         if CommandLine.arguments.contains("--orb-demo") { preview() }
         if CommandLine.arguments.contains("--focus") { focusWindow() }
         if CommandLine.arguments.contains("--smoke-test") {
@@ -371,6 +382,7 @@ final class FloatingPanel: NSPanel {
     // Explicit installed-build test only. Never submit a transcript or use remote recognition.
     private func verifyVoiceSession() async {
         let output = AppleOutput()
+        output.localOnly = true
         let probe = AssistantModel(preview:true,voice:VoiceController(output:output))
         let path = URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("voice-check-\(ProcessInfo.processInfo.processIdentifier).txt")
         var rows = [VoiceController.permissionSummary]
@@ -612,7 +624,7 @@ final class AmbientPanel:NSPanel {
         hover(false)
         defer { hover(false) }
         let menu = NSMenu()
-        for (idx,title) in ["Open conversation","Listen or finish","Start conversation session","Stop","Settings…","Focus window","Hide"].enumerated() {
+        for (idx,title) in ["Open conversation","Listen or finish","Start hands-free conversation","Stop","Settings…","Focus window","Hide"].enumerated() {
             let item = menu.addItem(withTitle:title,action:#selector(choose(_:)),keyEquivalent:"")
             item.target = self; item.tag = idx
         }
@@ -622,7 +634,7 @@ final class AmbientPanel:NSPanel {
         switch item.tag {
         case 0: let start = CACurrentMediaTime(); chat(); UIProbe.commit("chat",start)
         case 1: model.toggleListening()
-        case 2: chat(); model.beginSession()
+        case 2: model.beginSession()
         case 3: model.stopPressed()
         case 4: preferences()
         case 5: let start = CACurrentMediaTime(); focus(); UIProbe.commit("focus",start)

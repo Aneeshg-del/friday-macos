@@ -18,7 +18,10 @@ enum AssistantState: String, CaseIterable {
     var ambient: (() -> Void)?
     private var quiet:Task<Void,Never>?
     private var resume:Task<Void,Never>?
-    private var didSpeak = false
+    private var spoken = SpokenTurn()
+    private var handsFree = false
+    private var lastActivity = ContinuousClock.now
+    private var noise:Double = 0.04
     private var turnStart = Date()
     private var transcript = ""
     private var duration:Int { max(10,UserDefaults.standard.integer(forKey:"sessionSeconds")) }
@@ -26,11 +29,12 @@ enum AssistantState: String, CaseIterable {
     var recent:[String] { messages.suffix(22).filter{$0.role == "assistant"}.map(\.content) }
     private var localEndpoint:Bool { UserDefaults.standard.string(forKey:"provider") == ProviderKind.ollama.rawValue }
     var working:Bool { busy || voice.playing || preparing || session && state != .listening }
-    func beginSession() { guard pending == nil, input.nonempty == nil else { notice = "Finish the current message first."; presentChat?(); return }; interrupt(); session = true; listen() }
+    func beginSession(automatic:Bool = true) { guard pending == nil, input.nonempty == nil else { notice = "Finish the current message first."; presentChat?(); return }; interrupt(); handsFree = automatic; session = true; listen() }
     func listen() {
         guard !Task.isCancelled else { return }
         guard !busy, !voice.playing, !preparing, pending == nil else { return }
         if input.nonempty != nil { session = false; presentChat?(); return }
+        noise = 0.04; lastActivity = .now
         transcript = ""; notice = ""; preparing = true
         guard !UserDefaults.standard.bool(forKey:"disableMic") else { preparing = false; session = false; state = .idle; notice = "Microphone disabled in Privacy."; presentChat?(); return }
         voice.allowRemote = UserDefaults.standard.bool(forKey:"remoteSpeech")
@@ -44,34 +48,43 @@ enum AssistantState: String, CaseIterable {
         guard state == .listening, !voice.playing else { return }
         guard text != transcript else { return }
         transcript = text; input = text
+        lastActivity = .now
+        voice.refreshTimeout()
         quiet?.cancel()
         if session && text.nonempty != nil {
             quiet = Task {
                 let delay = UserDefaults.standard.object(forKey:"speechPause") as? Double ?? 1.35
-                try? await Task.sleep(for:.seconds(max(0.8,min(3,delay))))
-                if !Task.isCancelled && state == .listening { finishCapture() }
+                let interval = Duration.seconds(ConversationTiming.pause(text,base:delay))
+                let turn = generation
+                while !Task.isCancelled && state == .listening && turn == generation {
+                    let remaining = interval - lastActivity.duration(to:.now)
+                    if remaining <= .zero { finishCapture(); return }
+                    try? await Task.sleep(for:remaining)
+                }
             }
         }
     }
     private func finishCapture() {
         quiet?.cancel(); voice.stopListening(); state = .idle
         if transcript.nonempty == nil { session = false; ambient?(); return }
-        if session && UserDefaults.standard.bool(forKey:"autoSubmit") && input == transcript { submit() }
+        if session && handsFree && input == transcript {
+            if ConversationTiming.ending(profile.localInput(transcript)) { input = ""; interrupt(); return }
+            submit()
+        }
         else { session = false; presentChat?() }
     }
     private func followUp() {
         guard session else { return }
         resume?.cancel()
-        let ended = Date()
+        let ended = Date(), turn = generation
         resume = Task {
             try? await Task.sleep(for:.milliseconds(550))
-            if InteractionPolicy.resume(session:session,speaking:voice.playing,busy:busy,interrupted:Task.isCancelled,elapsed:Date().timeIntervalSince(ended),timeout:Double(duration)) { listen() }
+            if turn == generation && InteractionPolicy.resume(session:session,speaking:voice.playing,busy:busy,interrupted:Task.isCancelled,elapsed:Date().timeIntervalSince(ended),timeout:Double(duration)) { listen() }
         }
     }
     private func speakProgress(_ text:String, final:Bool = false) {
-        guard !muted, !didSpeak, let phrase = SpokenReply.summary(text,final:final) else { return }
-        didSpeak = true
-        voice.speak(phrase)
+        guard !muted else { return }
+        for phrase in spoken.take(text,final:final) { voice.enqueue(phrase) }
     }
     func localReply(_ text:String) -> String? {
         let t = profile.localInput(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:"!?. "))
@@ -159,7 +172,14 @@ enum AssistantState: String, CaseIterable {
             } catch { notice = error.localizedDescription }
         }
         }
-        voice.onLevel = { [weak self] value in if let self, abs(meter.value-value) > 0.025 || (value == 0 && meter.value != 0) { meter.value = value } }
+        voice.onLevel = { [weak self] value in
+            guard let self else { return }
+            if state == .listening && session {
+                if value > max(0.12,noise*2.4) { lastActivity = .now }
+                noise = noise*0.94 + value*0.06
+            }
+            if abs(meter.value-value) > 0.025 || (value == 0 && meter.value != 0) { meter.value = value }
+        }
         voice.onTimeout = { [weak self] in self?.session = false; self?.finishCapture() }
         voice.onFinal = { [weak self] in self?.finishCapture() }
         voice.onEnd = { [weak self] in
@@ -190,7 +210,7 @@ enum AssistantState: String, CaseIterable {
         if CommandRouter.route(profile.localInput(text)) == .local(.cancel) { input = ""; stopPressed(); return }
         guard !text.isEmpty, !busy, pending == nil else { return }
         guard text.count <= 8000 else { notice = "Please keep each message under 8,000 characters."; return }
-        quiet?.cancel(); resume?.cancel(); didSpeak = false; voiceStart?.cancel(); preparing = false; voice.stop(); input = ""; notice = ""
+        quiet?.cancel(); resume?.cancel(); spoken = SpokenTurn(); voiceStart?.cancel(); preparing = false; voice.stop(); input = ""; notice = ""
         if let reply = localReply(text) { append("user",text); answer(reply); return }
         let route = CommandRouter.route(profile.localInput(text))
         let cloud = route == .conversation && (online || localEndpoint) && UserDefaults.standard.bool(forKey:"freeAccess") && UserDefaults.standard.bool(forKey:"cloudConsent")
@@ -264,6 +284,12 @@ enum AssistantState: String, CaseIterable {
     }
     func toggleListening() {
         if state == .listening { finishCapture(); return }
+        if session && handsFree && (voice.playing || busy) {
+            interrupt()
+            session = true
+            followUp()
+            return
+        }
         if working { stopPressed(); return }
         listen()
     }
