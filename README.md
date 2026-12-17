@@ -4,7 +4,7 @@
 
 Ask for the time, open a project or check your battery from a floating orb. FRIDAY runs these commands on your Mac without an account. Add a voice or connect a model when you want a conversation.
 
-**0.4.0-beta.1 · Review candidate** · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md)
+**0.4.0-beta.2 · Review candidate** · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md)
 
 <p><img src="docs/Panel.png" alt="Conversation with local command suggestions" width="39%"> <img src="docs/Focus.png" alt="Focus window with the particle orb" width="54%"></p>
 
@@ -62,7 +62,7 @@ Choose a directory and an alias under **General → Local actions**. A project i
 
 | Provider | Setup notes |
 |---|---|
-| [NVIDIA](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-nano-30b-a3b-infer) | The documented default was absent from the anonymous catalog at verification. Choose an available free model. |
+| [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b) | Default model nvidia/nemotron-3.5-lightning-30b-a3b. Routine responses use direct mode. Verify entitlement first. |
 | [OpenRouter](https://openrouter.ai/docs/api/reference/overview) | Only openrouter/free and IDs ending in :free are accepted. |
 | OpenAI-compatible | Requires model and bearer token. Supports chat completions streamed over SSE. Custom servers receive only the current turn plus the personality instructions. |
 | [Ollama](https://docs.ollama.com/api/openai-compatibility) | Optional existing service at 127.0.0.1 port 11434. Select a model already installed locally. No key or automatic model installation. |

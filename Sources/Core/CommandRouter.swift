@@ -127,7 +127,7 @@ struct Personality {
         } }
         return """
         You are \(assistant). \(defaults.string(forKey:"personalityStyle")?.nonempty ?? Self.style)
-        \(advice) Preserve continuity. Avoid greeting again mid-conversation. Do not invent facts, actions, memories, system information or events. Be clear about uncertainty. You only advise via text and cannot operate this Mac. Use only the supplied chat context. Never request secrets.
+        \(advice) Preserve continuity. Avoid greeting again mid-conversation. Do not invent facts, actions, memories, system information or events. Be clear about uncertainty. You are the conversational part of a native Mac assistant. Its separate local router handles approved commands. You cannot run actions or claim they ran. For an introduction, describe that distinction naturally. Use only the supplied chat context. Never request secrets.
         """
     }
 }

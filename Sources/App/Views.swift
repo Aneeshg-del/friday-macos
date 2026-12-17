@@ -230,6 +230,7 @@ struct FridaySettings: View {
     @State private var test:Task<Void,Never>?
     @State private var endpoint = ""
     @State private var choices:[String] = []
+    @AppStorage("completionBudget") var budget = 4096
     @State private var sentence = 0
     let examples = ["Good evening. I'm ready when you are.","Of course, sir. Opening Xcode.","Everything appears to be running smoothly.","It's getting rather late."]
     func checkKey() {
@@ -255,7 +256,7 @@ struct FridaySettings: View {
                     return
                 }
                 let start = Date()
-                _ = try await client.streamed(messages:[WireMessage(role:"user",content:"Reply with OK only.")]) { text in
+                _ = try await client.streamed(messages:[WireMessage(role:"user",content:"Reply with OK only.")],allowFreeRetry:free) { text in
                     if !text.isEmpty && model.connection == "Checking…" && !Task.isCancelled {
                         model.connection = "First token · " + String(Int(Date().timeIntervalSince(start)*1000)) + " ms"
                     }
@@ -414,7 +415,9 @@ struct FridaySettings: View {
                 if !choices.isEmpty { Menu("Choose discovered model") { ForEach(choices,id:\.self) { choice in Button(choice){modelID=choice} } } }
                 TextField("Model ID", text: $modelID)
                 Button("Save model") { let value = modelID.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty, kind != .openRouter || value == "openrouter/free" || value.hasSuffix(":free") else { status = "Choose openrouter/free or a :free model."; return }; model.interrupt(); test?.cancel(); test=nil; UserDefaults.standard.set(value, forKey: "model.\(kind.rawValue)"); free=false; model.connection="Not tested"; status = "Model saved. Confirm free access in Intelligence." }
-                Text("NVIDIA default: nvidia/nemotron-3-nano-30b-a3b. Use only free hosted access. Free quotas and availability are controlled by the provider; FRIDAY does not purchase credits or fall back to paid models.").font(.caption).foregroundStyle(.secondary)
+                Stepper("Completion budget · \(budget) tokens",value:$budget,in:1024...16384,step:1024)
+                Text("Higher limits allow longer responses. On confirmed free access, a completed stream without visible text may be retried once without streaming.").font(.caption)
+                Text("NVIDIA default: nvidia/nemotron-3.5-lightning-30b-a3b. Use only free hosted access. Free quotas and availability are controlled by the provider; FRIDAY does not purchase credits or fall back to paid models.").font(.caption).foregroundStyle(.secondary)
             }
 
     }

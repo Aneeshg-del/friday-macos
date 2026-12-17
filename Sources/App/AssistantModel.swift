@@ -222,14 +222,15 @@ enum AssistantState: String, CaseIterable {
                 let model = UserDefaults.standard.string(forKey: "model.\(kind.rawValue)") ?? kind.defaultModel
                 let system = WireMessage(role:"system",content:profile.prompt(recent:recent))
                 turnStart = Date()
-                let context = ConversationContext.messages(from: kind == .compatible ? Array(messages.suffix(1)) : messages.filter { $0.destination == kind })
-                let response = try await CloudProvider(kind: kind, model: model, key: key, baseOverride:endpoint).streamed(messages:[system]+context) { [weak self] text in
+                let context = ConversationContext.messages(from: kind == .compatible ? Array(messages.suffix(1)) : messages)
+                let response = try await CloudProvider(kind: kind, model: model, key: key, baseOverride:endpoint).streamed(messages:[system]+context,allowFreeRetry:UserDefaults.standard.bool(forKey:"freeAccess")) { [weak self] text in
                     guard let self, generation == token else { return }
                     if partial.isEmpty && !text.isEmpty { connection = "First token · " + String(Int(Date().timeIntervalSince(turnStart)*1000)) + " ms" }
                     partial = text
                     speakProgress(text)
                 }
                 guard !Task.isCancelled, generation == token, UserDefaults.standard.bool(forKey:"cloudConsent") else { return }
+                if connection.hasPrefix("First token") { connection = "Connected · "+connection }
                 answer(response, cloud: true)
             } catch {
                 guard !Task.isCancelled, generation == token else { return }
