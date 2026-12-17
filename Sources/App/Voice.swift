@@ -41,8 +41,20 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
         return words + ["FRIDAY"]
     }
     static var sounds:[String] { names.dropLast() + ["Friday"] }
-    private let synthesizer = AVSpeechSynthesizer()
-    override init() { super.init(); synthesizer.delegate = self }
+    // Configure the delegate before handing all synthesis calls to a FIFO.
+    // An utterance becomes immutable as soon as it enters the queue.
+    private final class Driver: @unchecked Sendable {
+        private let queue = DispatchQueue(label:"Friday.appleSpeech",qos:.userInitiated)
+        private let synth = AVSpeechSynthesizer()
+        init(_ owner:AppleOutput) { synth.delegate = owner }
+        private struct Job: @unchecked Sendable { let speech:AVSpeechUtterance }
+        func speak(_ u:AVSpeechUtterance) {
+            let job = Job(speech:u)
+            queue.async { self.synth.speak(job.speech) }
+        }
+        func stop() { queue.async { self.synth.stopSpeaking(at:.immediate) } }
+    }
+    private lazy var synthesizer = Driver(self)
     func speak(_ text:String) {
         let d = UserDefaults.standard
         guard !d.bool(forKey:"muted") else { return }
@@ -91,7 +103,7 @@ protocol LocalWakeDetector { func start(onWake:@escaping @Sendable () -> Void) t
     func cancel() {
         neural?.cancel()
         neural = nil
-        if last != nil { last = nil; synthesizer.stopSpeaking(at:.immediate) }
+        if last != nil { last = nil; synthesizer.stop() }
     }
     nonisolated func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
