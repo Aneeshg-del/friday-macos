@@ -356,8 +356,10 @@ final class FloatingPanel: NSPanel {
         let showing = ambientRequested && orb?.isVisible == true && orb?.occlusionState.contains(.visible) == true
         if showing != model.orbVisible { model.orbVisible = showing } }
     func windowDidMove(_ notification: Notification) { guard notification.object as? NSWindow === panel else { return }; UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: "panelOrigin") }
+    private var captureCheckDrained = false
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         model.interrupt()
+        if captureCheckDrained { return .terminateNow }
         Task { await model.drain(); sender.reply(toApplicationShouldTerminate:true) }
         return .terminateLater
     }
@@ -376,15 +378,22 @@ final class FloatingPanel: NSPanel {
             rows.append(row)
             try? rows.joined(separator:"\n").write(to:path,atomically:true,encoding:.utf8)
         }
-        defer { probe.interrupt(); record("finished"); NSApp.terminate(nil) }
+        // Drain before entering AppKit's nested termination loop from a main-actor task.
+        await model.drain()
+        defer {
+            probe.interrupt()
+            record("finished")
+            captureCheckDrained = true
+            NSApp.terminate(nil)
+        }
         guard !UserDefaults.standard.bool(forKey:"disableMic") else { record("disabled by preference"); return }
         record("checking permissions")
         _ = await VoiceController.requestPermissions()
         record(VoiceController.permissionSummary)
         var buffers = 0
         probe.voice.onTranscript = nil
-        probe.voice.onLevel = { _ in
-            if probe.state == .listening { buffers += 1 }
+        probe.voice.onLevel = { [weak probe] _ in
+            if probe?.state == .listening { buffers += 1 }
         }
         for i in 0..<6 {
             if i == 3 {
