@@ -194,7 +194,7 @@ struct ConversationView: View {
                 HStack(spacing: 10) {
                     TextField("Ask, or try a local command…", text: $model.input, axis: .vertical).lineLimit(1...3).textFieldStyle(.plain).font(.system(size: 13)).focused($inputFocused).onSubmit { model.submit() }.accessibilityLabel("Message FRIDAY")
                     Button { model.toggleListening() } label: { Image(systemName: model.state == .listening ? "stop.circle.fill" : "mic") }.disabled(model.busy).help("Push to talk: click to start, click to stop. Review transcript, then send.")
-                        .accessibilityLabel(model.state == .listening ? "Stop dictation" : "Start dictation")
+                        .accessibilityLabel(model.preparing ? "Cancel microphone startup" : model.state == .listening ? "Stop dictation" : "Start dictation")
                         .accessibilityValue(model.preparing ? "Preparing microphone" : model.state == .listening ? "Listening" : model.busy ? "Busy" : "Ready")
                         .accessibilityHint("Dictate a message for review before sending")
                     Button { if model.working { model.stopPressed() } else { model.submit() } } label: { Image(systemName: model.working ? "stop.circle.fill" : "arrow.up.circle.fill").font(.system(size: 23)).foregroundStyle(.cyan) }.disabled(!model.working && (model.input.isEmpty || model.pending != nil)).help(model.working ? "Stop" : "Send")
@@ -388,7 +388,7 @@ struct FridaySettings: View {
                 HStack {
                     Button("Preview") { model.interrupt(); model.voice.speak(examples[sentence]) }.disabled(model.muted)
                         .accessibilityLabel("Preview selected voice sample")
-                        .accessibilityValue(model.state == .speaking ? "Speaking" : "Idle")
+                        .accessibilityValue(model.state == .speaking ? "Speaking" : "Ready")
                         .accessibilityHint(model.muted ? "Unmute spoken replies to preview" : "Speaks the selected sample sentence")
                     Button("Stop") { model.stopPressed() }
                         .accessibilityLabel("Stop voice preview or speech")
@@ -587,7 +587,7 @@ struct Studio: View {
                     } else {
                         Button("Send") { model.submit() }.disabled(model.busy)
                         Button(model.state == .listening ? "Finish" : "Mic") { model.toggleListening() }.disabled(model.busy)
-                            .accessibilityLabel(model.state == .listening ? "Finish dictation" : "Start dictation")
+                            .accessibilityLabel(model.preparing ? "Cancel microphone startup" : model.state == .listening ? "Finish dictation" : "Start dictation")
                             .accessibilityValue(model.preparing ? "Preparing microphone" : model.state == .listening ? "Listening" : model.busy ? "Busy" : "Ready")
                     }
                     Button("Stop") { model.stopPressed() }
