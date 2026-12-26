@@ -24,6 +24,49 @@ final class BetaTests:XCTestCase {
         XCTAssertTrue(LocalCommand.shortcut("example").needsConfirmation)
         XCTAssertTrue(LocalCommand.mute(false).needsConfirmation)
     }
+    func testArithmeticRegressions() {
+        let valid: [(String, String)] = [
+            ("calculate 1.5 + 2.25", "3.75"),
+            ("calculate 7.5 - 2.5", "5"),
+            ("calculate 2.5 * 4", "10"),
+            ("calculate 7.5 / 2.5", "3"),
+            ("calculate 0.1 + 0.2", "0.3"),
+            ("calculate -3.5 + 1.25", "-2.25"),
+            ("calculate 5.5 × 2", "11"),
+            ("calculate 9.6 ÷ 3.2", "3"),
+            ("calculate 3.5 x 2", "7"),
+            ("calculate 10.5 / 4", "2.625"),
+            ("calculate 0 / 2.5", "0"),
+        ]
+        for (input, expected) in valid {
+            XCTAssertEqual(CommandRouter.route(input), .local(.calculation(expected)), input)
+        }
+        let zeroDivisors = [
+            "calculate 12 / 0",
+            "calculate 12.5 / 0.0",
+            "calculate 12 ÷ -0.0",
+            "calculate 0 / 0",
+        ]
+        for input in zeroDivisors {
+            XCTAssertEqual(CommandRouter.route(input), .blocked, input)
+        }
+        let malformed = [
+            "calculate 1+2",
+            "calculate 1 + 2 + 3",
+            "calculate 2 ^ 3",
+            "calculate abc + 1",
+            "calculate 1.2.3 + 4",
+            "calculate 1 /",
+            "calculate + 2",
+            "calculate nan + 1",
+            "calculate inf * 2",
+            "calculate 1e308 * 10",
+            "calculate 1.5 % 0.5",
+        ]
+        for input in malformed {
+            XCTAssertEqual(CommandRouter.route(input), .blocked, input)
+        }
+    }
     func testNeutralProfile() {
         let id = UUID().uuidString
         let defaults = UserDefaults(suiteName:id)!
