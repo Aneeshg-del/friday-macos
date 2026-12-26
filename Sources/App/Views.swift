@@ -154,8 +154,10 @@ struct ConversationView: View {
                 HStack {
                     MeterOrb(meter:model.meter,state:model.state,active:model.visible).frame(width:54,height:54)
                     Text(model.preparing ? "Preparing microphone…" : model.state.rawValue).foregroundStyle(model.state == .listening ? Color.orange : model.state.tint)
+                        .accessibilityLabel(model.preparing ? "Input status: Preparing microphone" : "Assistant status: \(model.state.rawValue)")
                     Spacer()
                     Button(model.session ? "End session" : automatic ? "Hands-free" : "Dictate & review") { if model.session { model.stopPressed() } else { model.beginSession(automatic:automatic) } }.buttonStyle(.plain).foregroundStyle(.cyan)
+                        .accessibilityHint(model.session ? "Stops the active voice session" : automatic ? "Starts hands-free conversation and sends turns after a pause" : "Starts dictation for manual review before sending")
                 }.padding(.horizontal,18)
                 Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 20)
                 ScrollViewReader { proxy in
@@ -192,12 +194,17 @@ struct ConversationView: View {
                 HStack(spacing: 10) {
                     TextField("Ask, or try a local command…", text: $model.input, axis: .vertical).lineLimit(1...3).textFieldStyle(.plain).font(.system(size: 13)).focused($inputFocused).onSubmit { model.submit() }.accessibilityLabel("Message FRIDAY")
                     Button { model.toggleListening() } label: { Image(systemName: model.state == .listening ? "stop.circle.fill" : "mic") }.disabled(model.busy).help("Push to talk: click to start, click to stop. Review transcript, then send.")
+                        .accessibilityLabel(model.state == .listening ? "Stop dictation" : "Start dictation")
+                        .accessibilityValue(model.preparing ? "Preparing microphone" : model.state == .listening ? "Listening" : model.busy ? "Busy" : "Ready")
+                        .accessibilityHint("Dictate a message for review before sending")
                     Button { if model.working { model.stopPressed() } else { model.submit() } } label: { Image(systemName: model.working ? "stop.circle.fill" : "arrow.up.circle.fill").font(.system(size: 23)).foregroundStyle(.cyan) }.disabled(!model.working && (model.input.isEmpty || model.pending != nil)).help(model.working ? "Stop" : "Send")
+                        .accessibilityLabel(model.working ? "Stop response" : "Send message")
                 }.buttonStyle(.plain).padding(14).background(.ultraThinMaterial,in:Capsule()).padding(.horizontal, 16).padding(.top, 10)
                 HStack {
                     Text("⌃ ⌥ SPACE  ·  FRIDAY").font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.35))
                     Spacer()
                     Button { model.muted.toggle() } label: { Image(systemName: model.muted ? "speaker.slash" : "speaker.wave.2") }.help(model.muted ? "Unmute spoken replies" : "Mute spoken replies")
+                        .accessibilityLabel(model.muted ? "Unmute spoken replies" : "Mute spoken replies")
                     Button("Stop") { model.stopPressed() }.help("Interrupt speech or inference")
                 }.font(.caption).buttonStyle(.plain).foregroundStyle(.white.opacity(0.6)).padding(18)
             }
@@ -380,7 +387,11 @@ struct FridaySettings: View {
                 Picker("Sample",selection:$sentence) { ForEach(examples.indices,id:\.self) { i in Text(examples[i]).tag(i) } }
                 HStack {
                     Button("Preview") { model.interrupt(); model.voice.speak(examples[sentence]) }.disabled(model.muted)
+                        .accessibilityLabel("Preview selected voice sample")
+                        .accessibilityValue(model.state == .speaking ? "Speaking" : "Idle")
+                        .accessibilityHint(model.muted ? "Unmute spoken replies to preview" : "Speaks the selected sample sentence")
                     Button("Stop") { model.stopPressed() }
+                        .accessibilityLabel("Stop voice preview or speech")
                     Button("Reset voice") { model.interrupt(); neural=false; peer=Data(); recognitionLocale="en-US"; speed=0.48; pitch=1; volume=1; voiceID=""; for word in AppleOutput.names { UserDefaults.standard.removeObject(forKey:"pron."+word) } }
                 }
             }
@@ -559,6 +570,7 @@ struct Studio: View {
             Spacer()
             Group { if demo { EnergyOrb(state:state,active:focus != .inactive,level:0.65) } else { MeterOrb(meter:model.meter,state:state,active:focus != .inactive) } }.aspectRatio(1,contentMode:.fit)
             Text(!demo && model.preparing ? "Preparing microphone…" : state.rawValue).font(.system(size:29,weight:.light)).foregroundStyle(state.tint)
+                .accessibilityLabel(demo ? "Preview state: \(state.rawValue)" : model.preparing ? "Input status: Preparing microphone" : "Assistant status: \(state.rawValue)")
             if demo {
                 HStack {
                     Button(playing ? "Pause" : "Play") { playing.toggle() }
@@ -575,6 +587,8 @@ struct Studio: View {
                     } else {
                         Button("Send") { model.submit() }.disabled(model.busy)
                         Button(model.state == .listening ? "Finish" : "Mic") { model.toggleListening() }.disabled(model.busy)
+                            .accessibilityLabel(model.state == .listening ? "Finish dictation" : "Start dictation")
+                            .accessibilityValue(model.preparing ? "Preparing microphone" : model.state == .listening ? "Listening" : model.busy ? "Busy" : "Ready")
                     }
                     Button("Stop") { model.stopPressed() }
                 }.buttonStyle(.plain).textFieldStyle(.plain).padding(16).background(.ultraThinMaterial,in:Capsule()).frame(maxWidth:570)
@@ -781,6 +795,7 @@ struct Welcome:View {
                         ForEach(AppleOutput.voices,id:\.identifier){ Text($0.name+" · "+$0.language).tag($0.identifier) }
                     }
                     Button(model.state == .speaking ? "Stop" : "Preview voice") { if model.state == .speaking { model.interrupt() } else { model.voice.speak("Hello. I'm ready when you are.") } }.disabled(model.muted)
+                        .accessibilityLabel(model.state == .speaking ? "Stop voice preview" : "Preview selected local voice")
                 case 4:
                     Text("Optional. Only enable a trusted local or free provider. Close Settings to return here.")
                     Button("Open Intelligence",action:settings)
@@ -1069,8 +1084,12 @@ private struct ElevenSettings:View {
                     result = "Checking free access and voice…"
                     model.voice.testVoice()
                 }.disabled(!free || !consent || model.muted || voice.isEmpty)
+                    .accessibilityLabel("Test ElevenLabs voice")
+                    .accessibilityValue(result.isEmpty ? "Not tested" : result)
                 Button("Stop") { model.interrupt(); result = "" }
+                    .accessibilityLabel("Stop voice test")
                 Text(result).font(.caption)
+                    .accessibilityLabel(result.isEmpty ? "Voice test status: Not tested" : "Voice test status: \(result)")
             }
             Toggle("Adjust voice settings",isOn:$custom)
             if custom {
