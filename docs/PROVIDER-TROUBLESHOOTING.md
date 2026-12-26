@@ -17,8 +17,10 @@ Because of those checks, use one of two zero-cost local options:
    ```
    `Tests/FridayCoreTests/ProviderTests.swift` exercises catalog discovery, streaming content filtering, cancellation, timeout, HTTP `401`, HTTP `429`, empty replies, reasoning-only streams, malformed JSON, and bounded fallback.
 
-2. **Loopback fake Ollama server (exercises the real Settings UI):**
-   Stop any real Ollama instance listening on port `11434` first, then run the standard-library `python3` snippet below and select **Ollama** under **Settings → Intelligence**. It binds strictly to `127.0.0.1:11434`, stores no data, and returns synthetic payloads only.
+2. **Synthetic loopback mock for Ollama (optional manual test):**
+   > **Caution:** Port `11434` may already be occupied by a real local Ollama service. Stopping Ollama is **optional** and applies only if you choose to run this manual mock test; FRIDAY never stops or modifies any real service automatically. The snippet below returns **synthetic** responses only — it exercises mocked HTTP/SSE payloads and does **not** prove the end-to-end FRIDAY UI path or live provider behavior.
+
+   To run it, bind the standard-library `python3` script below strictly to `127.0.0.1:11434` and select **Ollama** under **Settings → Intelligence**. It stores no data.
 
 ```python
 #!/usr/bin/env python3
