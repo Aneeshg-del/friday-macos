@@ -1,3 +1,11 @@
+# 0.5.0 — beta / review candidate
+
+- Explicit hands-free sessions, with opt-in automatic submission after pauses and stop controls.
+- Improved streaming speech, ordered spoken replies, and recovery from speech capture failures.
+- Optional voice/provider integrations remain off unless configured; use local commands without an account.
+- Hosted native CI on December 26, 2026 passed 38 XCTest cases with zero failures, separate scripted checks, and the Xcode Release build.
+- Initial public source prerelease. Physical microphone, sleep and display behavior, provider access, minimum macOS compatibility, and notarized distribution still need verification. No stable signed/notarized binary is provided.
+
 # 0.4.0-beta.3
 
 Metal renders active particles with a Canvas fallback. Idle motion uses a cached Core Animation layer. Streamed text updates separately. Spoken replies use a short lead or a conversational cue for visual material. Voice Studio adds optional local Kokoro playback, English or Telugu dictation preferences and Apple fallback. Personality adds adjustable dry wit, warmth and professionalism.
